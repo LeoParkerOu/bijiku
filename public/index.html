@@ -3,21 +3,30 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>知轨 · 物理练习室</title>
-    <link rel="stylesheet" href="/style.css" />
+    <meta name="theme-color" content="#faf9f4" />
+    <title>知轨物理</title>
+    <link rel="stylesheet" href="/style.css?v=4" />
   </head>
   <body>
     <header>
-      <strong><i>∿</i> 知轨 <em>物理练习室</em></strong>
+      <strong
+        ><svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true">
+          <path
+            d="M2 33 18 6h8L10 33zm12 0 11-18 4 7-7 11z"
+            fill="currentColor"
+          />
+          <circle cx="32" cy="29" r="5" fill="#e24c24" /></svg
+        >知轨物理</strong
+      >
       <nav id="nav"></nav>
     </header>
     <main id="main"></main>
     <footer>
       <a href="https://beian.miit.gov.cn/" rel="noreferrer"
         >京ICP备2026086484号-1</a
-      >
-      <button id="logout" hidden>退出设备</button>
+      ><button id="logout" hidden>退出设备</button>
     </footer>
-    <script src="/app.js"></script>
+    <output id="toast" role="status"></output>
+    <script src="/app.js?v=4"></script>
   </body>
 </html>

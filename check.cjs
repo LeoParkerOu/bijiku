@@ -95,6 +95,8 @@ async function run() {
         .click();
     await page.goto("http://localhost:49231");
     for (let role of ["student", "coach"]) {
+      await page.waitForSelector("#key");
+      await page.screenshot({ path: "login.png" });
       await page.fill("#key", role);
       await click("login");
       await page.waitForSelector(".hero");
@@ -102,14 +104,18 @@ async function run() {
         await page.waitForSelector(".row");
         await page.screenshot({ path: "student.png" });
         await click("q:q-turn");
+        await page.screenshot({ path: "task.png", fullPage: true });
         await click("opt:1");
         await click("feel:确定");
         await page.fill("#talk", "速率相同，方向不同。");
         await click("send");
+        await page.waitForSelector("[data-a=reveal]");
+        await page.screenshot({ path: "talk.png", fullPage: true });
         await click("reveal");
         await page.waitForSelector("#end");
         await page.reload();
         await click("q:q-turn");
+        await page.screenshot({ path: "end.png", fullPage: true });
         await click("pass");
         await page.waitForSelector(".row");
         await click("q:q-clay");
@@ -117,16 +123,19 @@ async function run() {
         await click("feel:确定");
         await page.fill("#talk", "动量守恒");
         await click("send");
+        await page.waitForSelector("[data-a=reveal]");
+        await page.screenshot({ path: "talk.png", fullPage: true });
         await click("reveal");
         await click("retry");
         await page.waitForSelector(".row");
         await page.click("#logout");
       } else {
         await page.waitForSelector("#note");
+        await page.screenshot({ path: "review.png", fullPage: true });
         await page.fill("#note", "下周再看");
         await page.selectOption("#focus", "碰撞与守恒");
         await click("note");
-        await page.getByText("下周再看").waitFor();
+        await page.locator(".last").filter({ hasText: "下周再看" }).waitFor();
         await page.screenshot({ path: "coach.png" });
         const review = page
           .locator("details")
