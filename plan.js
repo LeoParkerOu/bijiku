@@ -1,3 +1,4 @@
+const { subjects, lessons } = require("./subjects");
 // Calendar dates in China. A completed question counts at most once per day.
 const day = (t = Date.now()) =>
   new Date(+new Date(t) + 28800000).toISOString().slice(0, 10);
@@ -144,7 +145,13 @@ function bank(original) {
   );
 }
 function plan(original, records, focus, today = day()) {
-  let qs = bank(original),
+  let qs = bank(original)
+      .map((q) => ({
+        ...q,
+        subject: "physics",
+        intervals: subjects.physics.intervals,
+      }))
+      .concat(lessons),
     results = records.filter(
       (r) =>
         r.kind === "复盘" ||
@@ -163,7 +170,8 @@ function plan(original, records, focus, today = day()) {
       level = 0,
       last,
       due,
-      weak = false;
+      weak = false,
+      failures = 0;
     for (let r of results.filter((r) => r.questionId === q.id)) {
       let d = day(r.createdAt);
       if (seen.has(d)) continue;
@@ -181,75 +189,97 @@ function plan(original, records, focus, today = day()) {
         if (!last && firstTopic.get(q.topic) < d)
           evidence.transfer.push(sample);
       }
+      failures = weak ? (last === shift(d, -1) ? failures + 1 : 1) : 0;
       if (weak) level = 0;
       else if (!due || d >= due) level = Math.min(5, level + 1);
-      if (weak || !due || d >= due)
-        due = shift(d, [1, 3, 7, 14, 30, 60][level]);
+      if (weak || !due || d >= due) due = shift(d, q.intervals[level]);
       last = d;
     }
-    return { ...q, due, last, level, weak };
+    return { ...q, due, last, level, weak, failures };
   });
-  const topics = groups.map(([name, , ask]) => {
-    let list = rows.filter((q) => q.topic === name),
-      tried = list.filter((q) => q.last);
-    return {
-      name,
-      ask,
-      count: tried.length,
-      weak: tried.filter((q) => q.weak).length,
-      stable: tried.filter((q) => q.level >= 2).length,
-      today: tried.filter((q) => q.last === today).length,
-    };
-  });
+  const topics = groups
+    .concat([
+      ...new Map(
+        lessons.map((q) => [q.topic, [q.topic, null, q.ask]]),
+      ).values(),
+    ])
+    .map(([name, , ask]) => {
+      let list = rows.filter((q) => q.topic === name),
+        tried = list.filter((q) => q.last);
+      return {
+        name,
+        subject: list[0]?.subject || "physics",
+        ask,
+        count: tried.length,
+        weak: tried.filter((q) => q.weak).length,
+        stable: tried.filter((q) => q.level >= 2).length,
+        today: tried.filter((q) => q.last === today).length,
+      };
+    });
   const done = rows.filter((q) => q.last === today).length;
   const due = rows
     .filter((q) => q.due <= today)
     .sort(
       (a, b) => a.due.localeCompare(b.due) || Number(b.weak) - Number(a.weak),
     );
-  const unseen = rows.filter((q) => !q.last);
-  const list = due.map((q) => ({
-    ...q,
-    reason: q.weak ? "上次还不稳 · 再试一次" : "间隔复习 · 检验记忆",
-  }));
-  const deferred =
-    unseen.length && list.length >= 3 && list.slice(0, 3).every((q) => q.weak)
-      ? list.splice(2)
-      : [];
-  while (unseen.length) {
-    const score = (q) => {
-      let t = topics.find((t) => t.name === q.topic);
-      return (
-        (focus === q.topic ? 12 : 0) +
-        (t.weak ? (t.today ? 10 : 6) : 0) -
-        t.count * 0.25 -
-        (t.today + list.filter((x) => x.topic === q.topic).length) * 9
-      );
-    };
-    unseen.sort((a, b) => score(b) - score(a));
-    let q = unseen.shift();
-    list.push({
-      ...q,
-      reason:
-        q.topic === focus
-          ? "本周约定"
-          : topics.find((t) => t.name === q.topic).weak
-            ? "同主题变式"
-            : groups.slice(0, 3).some((g) => g[0] === q.topic)
-              ? "纸卷复查"
-              : "新题探索",
-    });
+
+  // Include one candidate per subject when possible. Oldest due wins ties.
+  const pending = due.concat(rows.filter((q) => !q.last));
+  const used = rows.filter((q) => q.last === today);
+  // After two consecutive difficult days, allow another example before retrying.
+  const blocked = due.filter(
+    (x) => x.failures >= 2 && x.last === shift(today, -1),
+  );
+  const ranked = [];
+  while (pending.length && ranked.length < Math.max(1, 3 - done)) {
+    const scored = pending
+      .map((q) => {
+        const t = topics.find((t) => t.name === q.topic);
+        const gap = q.due
+          ? Math.round((Date.parse(today) - Date.parse(q.due)) / 86400000)
+          : 0;
+        const covered = used.some((x) => x.subject === q.subject);
+        let score =
+          (covered ? 0 : 45) +
+          (q.due ? 35 + Math.min(60, gap * 5) : 0) +
+          (focus === q.topic ? 20 : 0) +
+          (t.weak ? 6 : 0) +
+          (q.weak ? 3 : 0) -
+          t.count * 0.25;
+        if (blocked.includes(q)) score -= 40;
+        if (!q.last && blocked.some((x) => x.topic === q.topic)) score += 36;
+        if (used.some((x) => x.topic === q.topic)) score -= 4;
+        return { q, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    const q = scored[0].q;
+    const t = topics.find((t) => t.name === q.topic);
+    const reason = q.due
+      ? q.weak
+        ? "再试一次"
+        : "间隔复习"
+      : q.topic === focus
+        ? "约定重点"
+        : t.weak
+          ? "同主题变式"
+          : q.subject === "physics" &&
+              groups.slice(0, 3).some((g) => g[0] === q.topic)
+            ? "纸卷延伸"
+            : "新题";
+    ranked.push({ ...q, reason });
+    pending.splice(pending.indexOf(q), 1);
+    used.push(q);
   }
-  if (deferred.length) list.splice(3, 0, ...deferred);
   return {
     rows,
     evidence,
     topics,
     done,
     due: due.length,
-    queue: list.slice(0, Math.max(0, 3 - done)),
-    extra: list[0],
+    queue: ranked.slice(0, Math.max(0, 3 - done)),
+    extra: ranked[0],
     today,
+    subjects: Object.entries(subjects).map(([id, x]) => ({ id, name: x.name })),
   };
 }
 module.exports = { plan, day, shift, groups };

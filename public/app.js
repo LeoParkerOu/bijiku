@@ -94,14 +94,111 @@ function swing() {
   }
   requestAnimationFrame(frame);
 }
+const subjectName = (id) => S.subjects.find((x) => x.id === id)?.name || "物理";
+const tag = (id) =>
+  '<span class="subject ' + id + '">' + subjectName(id) + "</span>";
+function covers() {
+  const art = [
+    '<g stroke="#fff" fill="none" stroke-width="2.2"><ellipse cx="86" cy="168" rx="63" ry="24" transform="rotate(-41 86 168)"/><ellipse cx="86" cy="168" rx="63" ry="24" transform="rotate(41 86 168)"/></g><circle cx="86" cy="168" r="14" fill="#ffbc62"/><circle cx="132" cy="124" r="6" fill="#fff"/>',
+    '<g fill="none" stroke="#fff" stroke-width="3"><path d="M72 110h36M80 110v36l-36 64q-4 8 6 8h80q10 0 6-8l-36-64v-36"/><path d="M67 180q12 4 24 0t22 0l17 30H50Z" fill="#ffdb88" stroke="none"/><circle cx="90" cy="163" r="5"/><circle cx="104" cy="136" r="3"/></g>',
+    '<g stroke="#ffdbb6" stroke-width="1.5" stroke-dasharray="5 4"><path d="M23 136h128M23 184h128M23 210h128"/></g><text x="25" y="206" fill="#fff5dd" font-family="Georgia,serif" font-size="84" font-style="italic">Aa</text>',
+  ];
+  return (
+    '<svg class="books" viewBox="0 0 566 314" aria-hidden="true"><defs><pattern id="grain" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".55" fill="#141b32" opacity=".33"/></pattern></defs>' +
+    ["物理", "化学", "英语"]
+      .map(
+        (name, i) =>
+          '<g transform="translate(' +
+          [32, 194, 354][i] +
+          " " +
+          [40, 17, 39][i] +
+          ") rotate(" +
+          [-9, 0, 9][i] +
+          ' 85 120)"><rect x="5" y="7" width="174" height="245" fill="#25263a" opacity=".16"/><rect width="174" height="246" rx="3" fill="#202033"/><rect x="2" y="8" width="171" height="235" fill="#fff6d9"/><path d="M6 239H173" stroke="#baac8d"/><rect width="174" height="236" rx="2" fill="' +
+          ["#2748bb", "#116c5b", "#c94622"][i] +
+          '"/><rect width="174" height="236" fill="url(#grain)"/><path d="M9 0v236" stroke="#000" stroke-opacity=".22" stroke-width="2"/><text x="25" y="64" fill="#fffaf0" font-size="37" font-family="SimSun,serif" font-weight="700">' +
+          name +
+          '</text><path d="M25 85h123" stroke="#fff" opacity=".65"/>' +
+          art[i] +
+          "</g>",
+      )
+      .join("") +
+    "</svg>"
+  );
+}
+let subjectFilter = "all";
+const visible = (q) => subjectFilter === "all" || q.subject === subjectFilter;
+function tabs() {
+  return (
+    '<div class="tabs">' +
+    [{ id: "all", name: "全部" }, ...S.subjects]
+      .map((x) =>
+        btn(
+          "subject:" + x.id,
+          x.name,
+          x.id === subjectFilter ? "selected" : "",
+        ),
+      )
+      .join("") +
+    "</div>"
+  );
+}
+function subjectReport(recent, q) {
+  return (
+    '<div class="report">' +
+    S.subjects
+      .map((x) => {
+        let attempts = recent.filter((r) => q(r)?.subject === x.id),
+          independent = attempts.filter(
+            (r) => r.verified ?? r.grade === "独立",
+          ).length;
+        let needs = S.rows.filter((r) => r.subject === x.id && r.weak).length;
+        return (
+          "<div>" +
+          tag(x.id) +
+          "<b>" +
+          (attempts.length
+            ? "独立 " + independent + " / " + attempts.length
+            : "近七天未练") +
+          "</b><small>待巩固 " +
+          needs +
+          " 题</small></div>"
+        );
+      })
+      .join("") +
+    "</div>"
+  );
+}
+function instructions() {
+  return (
+    "<h2>多久再做一次？</h2><p>没把握、答错或借助提示的题次日到期。计算题等教练核对。</p><p>独立完成后，间隔按下表延长。</p>" +
+    [
+      ["物理", "3、7、14、30、60"],
+      ["化学", "2、5、12、25、50"],
+      ["英语词义", "1、3、7、14、30"],
+      ["英语句子与阅读", "2、5、10、21、45"],
+    ]
+      .map(
+        ([name, s]) =>
+          '<div class="interval"><b>' +
+          name +
+          "</b><span>" +
+          s +
+          " 天</span></div>",
+      )
+      .join("") +
+    "<p>同题每天只计首次完成。提前答对不推迟复习，跨科合计默认每天三项，到期较久的题会优先。</p>"
+  );
+}
+
 function login() {
   document.body.dataset.page = "login";
-  nav.innerHTML = "<span>高中物理　/　力学</span>";
+  nav.innerHTML = "<span>物理　化学　英语</span>";
   $("logout").hidden = true;
   main.innerHTML =
     '<div class="gate"><figure>' +
-    cradle() +
-    '<figcaption>图 01　牛顿摆 · 轻触演示</figcaption></figure><div class="join"><h1>物理练习册</h1><p>用学生或教练设备码进入</p><label for="key">设备码</label><div class="field"><input type="password" id="key" placeholder="粘贴设备码" autocomplete="current-password" spellcheck="false">' +
+    covers() +
+    '</figure><div class="join"><h1>知轨练习册</h1><p>用学生或教练设备码进入</p><label for="key">设备码</label><div class="field"><input type="password" id="key" placeholder="粘贴设备码" autocomplete="current-password" spellcheck="false">' +
     btn("visible", "显示") +
     '</div><small id="error" role="alert"></small>' +
     btn("login", "进入" + arrow, "primary wide") +
@@ -129,11 +226,11 @@ function show(page) {
       ? [
           ["coach", "复盘"],
           ["home", "安排"],
-          ["bank", "题库"],
+          ["bank", "学科"],
         ]
       : [
           ["home", "今天"],
-          ["bank", "题库"],
+          ["bank", "学科"],
           ["progress", "复习"],
         ]
   )
@@ -170,8 +267,10 @@ function row(q, i) {
       "</i><span><b>" +
       e(q.title.replace("摩擦力方向：", "")) +
       "</b><small>" +
+      tag(q.subject) +
+      "　" +
       e(q.reason === "纸卷复查" ? "纸卷延伸" : q.reason || when(q)) +
-      "　·　" +
+      " · " +
       type(q) +
       "</small></span>" +
       arrow,
@@ -200,7 +299,7 @@ function home() {
     "</div><h1>" +
     (S.coach ? "今日安排" : q ? "今日练习" : "今天练完了") +
     "</h1>" +
-    cradle() +
+    covers() +
     '</div><section class="contents"><div class="rule"><b>' +
     (q ? "练习目录" : "今日记录") +
     "</b><span>已完成　<strong>" +
@@ -238,7 +337,7 @@ function home() {
     (S.focus
       ? "当前重点　" + e(S.focus)
       : q
-        ? "到期 " + S.due + " 题　·　按上次作答调整顺序"
+        ? "到期 " + S.due + " 题　·　按作答情况调整顺序"
         : next
           ? "下次复习　" + dateLabel(next)
           : "") +
@@ -248,14 +347,16 @@ function progress() {
   let dates = [
     ...new Set(
       S.rows
-        .filter((q) => q.due)
+        .filter((q) => visible(q) && q.due)
         .map((q) => (q.due <= S.today ? S.today : q.due)),
     ),
   ].sort();
   main.innerHTML =
     '<div class="pageHead"><h1>复习日历</h1><span>' +
     dateline() +
-    '</span></div><div class="columns"><div>' +
+    "</span></div>" +
+    tabs() +
+    '<div class="columns"><div>' +
     week() +
     (dates.length
       ? dates
@@ -265,6 +366,7 @@ function progress() {
               (d === S.today ? "今天到期" : dateLabel(d)) +
               "</h2>" +
               S.rows
+                .filter(visible)
                 .filter((q) => (d === S.today ? q.due <= d : q.due === d))
                 .map(row)
                 .join(""),
@@ -272,14 +374,19 @@ function progress() {
           .join("")
       : "<p>完成第一题后，这里会显示下一次复习的日期。</p>" +
         btn("home", "去练习" + arrow, "primary")) +
-    '</div><aside><h2>多久再做一次？</h2><p>不确定、答错或看提示才会的题，明天再试。计算题等教练核对。</p><p>独立答对且能讲清楚，复习间隔会逐步延长。</p><div class="steps">3 → 7 → 14 → 30 → 60 天</div><p>每天同一题只计第一次。提前做对，不会推迟下次复习。</p></aside></div>';
+    "</div><aside>" +
+    instructions() +
+    "</aside></div>";
 }
 function bank() {
   main.innerHTML =
-    '<div class="pageHead"><h1>题库</h1><span>' +
-    S.rows.length +
-    ' 题</span></div><div class="columns"><div><input type="search" id="search" aria-label="搜索题目" placeholder="搜题目、知识点或题干"><div id="matches"></div></div><aside><h2>练习进度</h2>' +
+    '<div class="pageHead"><h1>学科练习</h1><span>' +
+    S.rows.filter(visible).length +
+    " 题</span></div>" +
+    tabs() +
+    '<div class="columns"><div><input type="search" id="search" aria-label="搜索题目" placeholder="搜题目、知识点或题干"><div id="matches"></div></div><aside><h2>练习进度</h2>' +
     stats() +
+    (subjectFilter === "physics" ? cradle() : "") +
     "</aside></div>";
   function filter() {
     let term = $("search").value.trim().toLowerCase();
@@ -288,6 +395,7 @@ function bank() {
         .map((t) => {
           let rows = S.rows.filter(
             (q) =>
+              visible(q) &&
               q.topic === t.name &&
               (q.topic + q.title + q.prompt).toLowerCase().includes(term),
           );
@@ -295,6 +403,7 @@ function bank() {
             ? "<details " +
                 (term ? "open" : "") +
                 "><summary>" +
+                (subjectFilter === "all" ? tag(t.subject) : "") +
                 t.name +
                 "<small>" +
                 rows.length +
@@ -310,6 +419,7 @@ function bank() {
 }
 function stats() {
   return S.topics
+    .filter(visible)
     .map(
       (t) =>
         '<div class="stat"><span>' +
@@ -387,14 +497,20 @@ function draw() {
     .join("");
   const questions =
     '<article><div class="meta">' +
+    tag(Q.subject) +
+    "　" +
     type(Q) +
     "题　/　" +
     e(Q.topic) +
     "</div><h2>" +
-    e(Q.prompt) +
+    e(Q.prompt).replaceAll("\n", "<br>") +
     "</h2>" +
     diagram(Q.id) +
-    choices +
+    (Q.topic === "语境词义" && !preview && !locked
+      ? '<details class="recall"><summary>先想想词义，再展开选项</summary>' +
+        choices +
+        "</details>"
+      : choices) +
     "</article>";
   let body = preview
     ? "<h2>参考答案</h2><p>" +
@@ -451,12 +567,22 @@ function draw() {
           ) +
           "</div>"
         : '<label for="talk">' +
-          (locked ? "再想一步" : "讲讲你的思路") +
+          (locked
+            ? "再想一步"
+            : Q.subject === "english"
+              ? "原文哪一句支持你的选择？"
+              : Q.subject === "chemistry"
+                ? "说说判断依据"
+                : "讲讲你的思路") +
           '</label><div class="writing"><textarea id="talk" placeholder="' +
           (locked
             ? "说说刚才的追问…"
             : Q.options.length
-              ? "我这样选，是因为…"
+              ? Q.subject === "english"
+                ? "摘出关键词，用中文或英文解释…"
+                : Q.subject === "chemistry"
+                  ? "可以写出关键变化或守恒关系…"
+                  : "我这样选，是因为…"
               : "写出每一步用了什么规律…") +
           '"></textarea><div class="actions">' +
           btn("record", mic + "录音") +
@@ -472,7 +598,7 @@ function draw() {
       "‹　" +
         ({
           home: S.coach ? "今日安排" : "今日练习",
-          bank: "题库",
+          bank: "学科",
           progress: "复习日历",
         }[openQ.from] || "返回"),
     ) +
@@ -565,6 +691,17 @@ function audio() {
 async function act(a) {
   let [k, v] = a.split(":");
   $("toast").textContent = "";
+  if (k === "subject") {
+    subjectFilter = v;
+    let term = $("search")?.value;
+    show(view);
+    if (term && $("search")) {
+      $("search").value = term;
+      $("search").oninput();
+    }
+    return;
+  }
+
   if (k === "back") {
     let state = openQ.returnState;
     await start(openQ.from);
@@ -614,7 +751,10 @@ async function act(a) {
     location.reload();
     return;
   }
-  if (["home", "progress", "bank", "coach"].includes(k)) return start(k);
+  if (["home", "progress", "bank", "coach"].includes(k)) {
+    if (k !== view) subjectFilter = "all";
+    return start(k);
+  }
   if (k === "q") return openQ(v);
   if (k === "record") return audio();
   if (k === "feel" || k === "opt") {
@@ -645,7 +785,12 @@ async function act(a) {
     return;
   }
   if (k === "send") {
-    if (Q.options.length && !D.sel.length) throw Error("先选出你的答案");
+    if (Q.options.length && !D.sel.length) {
+      const recall = document.querySelector(".recall");
+      if (recall) recall.open = true;
+      document.querySelector(".opt")?.scrollIntoView({ block: "center" });
+      throw Error("先选出你的答案");
+    }
     if (!D.confidence) throw Error("选一下你有没有把握");
     let message = $("talk").value.trim();
     if (!message) throw Error("先讲一句你的想法，卡住也可以说");
@@ -779,6 +924,8 @@ function coach() {
             i +
             1 +
             "．" +
+            subjectName(q(r)?.subject) +
+            " · " +
             (q(r)?.title || r.questionId) +
             "\n" +
             (q(r)?.ask || "当时是怎么判断的？"),
@@ -826,6 +973,8 @@ function coach() {
       new Date(r.createdAt).toLocaleDateString("zh-CN", {
         timeZone: "Asia/Shanghai",
       }) +
+      " · " +
+      subjectName(x?.subject) +
       " · " +
       label +
       "</small><b>" +
@@ -897,6 +1046,7 @@ function coach() {
     " — " +
     dateLabel(S.today) +
     "</span></div>" +
+    subjectReport(recent, q) +
     '<div class="columns review"><div><div class="rule"><h2>这次聊什么</h2><span>近七天完成 ' +
     recent.length +
     " 次</span></div>" +
@@ -931,9 +1081,13 @@ function coach() {
     S.topics
       .map(
         (t) =>
-          "<option " +
+          '<option value="' +
+          e(t.name) +
+          '" ' +
           (S.focus === t.name ? "selected" : "") +
           ">" +
+          subjectName(t.subject) +
+          " · " +
           t.name +
           "</option>",
       )
@@ -948,6 +1102,8 @@ function coach() {
       .map(
         (t) =>
           '<div class="rule"><b>' +
+          tag(t.subject) +
+          "　" +
           t.name +
           "</b><small>待巩固 " +
           t.weak +
@@ -977,7 +1133,7 @@ function coach() {
     all.length +
     " 条</small></summary>" +
     all.map(entry).join("") +
-    '<a href="/api/export" download="物理档案.json">导出学习档案 ↓</a></details>';
+    '<a href="/api/export" download="知轨学习档案.json">导出学习档案 ↓</a></details>';
 }
 
 function diagram(id) {
@@ -1095,9 +1251,9 @@ function week() {
     Array.from({ length: 7 }, (_, i) => {
       let d = new Date(Date.parse(S.today) + i * 86400000),
         key = d.toISOString().slice(0, 10);
-      let count = S.rows.filter((q) =>
-        i === 0 ? q.due <= key : q.due === key,
-      ).length;
+      let count = S.rows
+        .filter(visible)
+        .filter((q) => (i === 0 ? q.due <= key : q.due === key)).length;
       return (
         "<div><small>" +
         (i ? "周" + "日一二三四五六"[d.getUTCDay()] : "今天") +

@@ -50,7 +50,8 @@ async function deepseek(payload) {
   if (!r.ok) throw new Error(j.error?.message || `DeepSeek API ${r.status}`);
   return j.choices?.[0]?.message?.content || "";
 }
-const { plan, day, shift, groups } = require("./plan");
+const { subjects } = require("./subjects");
+const { plan, day } = require("./plan");
 const access = JSON.parse(fs.readFileSync(path.join(data, "access.json")));
 const hash = (x) => crypto.createHash("sha256").update(x).digest("hex");
 const server = http.createServer(async (req, res) => {
@@ -133,7 +134,10 @@ const server = http.createServer(async (req, res) => {
         write(s);
         return json({});
       }
-      if (coach && u.pathname === "/api/export") return json(read());
+      if (coach && u.pathname === "/api/export") {
+        const s = read();
+        return json({ ...s, catalog: plan(s.questions, []).rows });
+      }
       if (
         u.pathname === "/api/export" ||
         (u.pathname.startsWith("/api/play/") && !coach)
@@ -159,7 +163,11 @@ const server = http.createServer(async (req, res) => {
         let p = JSON.parse(await body(req)),
           s = read();
         if (u.pathname === "/api/note") {
-          if (!coach || (p.focus && !groups.some((x) => x[0] === p.focus)))
+          if (
+            !coach ||
+            (p.focus &&
+              !plan(s.questions, []).topics.some((t) => t.name === p.focus))
+          )
             return json({}, 403);
           s.focus = p.focus || "";
           (s.notes ??= []).unshift({
@@ -211,6 +219,8 @@ const server = http.createServer(async (req, res) => {
           return json({}, 400);
         if (s.draft && s.draft.chat.length > p.chat.length)
           return json({}, 409);
+        r.subject = q.subject;
+        r.topic = q.topic;
         r.chat = p.chat;
         r.files = p.files;
         const ans = [q.answer].flat();
@@ -320,7 +330,7 @@ const server = http.createServer(async (req, res) => {
         role: x.role === "assistant" ? "assistant" : "user",
         content: x.content,
       }));
-      const sys = `你是“物理做题台”中当前题目的专属学习 Agent。你正在做四件事：1）听懂学生正在讲什么；2）定位他最早出现的模型、对象、阶段或边界条件问题；3）用最少的提示帮助他自己重建；4）必要时安排一道只改变一个条件的相似题。当前阶段：${p.stage || "首次讲解"}。题型：${q.type || ""}。当前题目：${q.title || ""}\n题目内容：${q.prompt || ""}\n选项：${q.options.join("；")}。学生作答：${p.choice}。请用不超过130字的纯文本回应，若完全正确就追问一个变式。正确答案（仅供你核对，不要直接先报给学生）：${q.answer || ""}\n参考解释：${q.explanation || ""}\n反馈格式：先指出讲解中正确的部分；再指出最早出现的关键模糊或错误；说明涉及的研究对象、阶段、约束或定理适用边界；最后只提出一个针对性的追问，让学生重新讲这一点。语言简洁、具体、友好，不要一次讲完所有后续步骤。`;
+      const sys = `你是知轨的${subjects[q.subject].name}陪练。当前阶段：${p.stage || "首次讲解"}。主题：${q.topic}。题目：${q.prompt}。选项：${q.options.join("；")}。学生作答：${p.choice}。核对依据（不要主动公布）：${q.answer}。参考解析：${q.explanation}。先肯定学生讲对的具体部分，没有依据时不要虚夸。${subjects[q.subject].instruction}只指出最早的一个问题，最后只问一个短问题让他自己重讲。若完全正确就变换一个条件。用不超过130字的纯文本，不要复述全题或直接给最终答案。`;
       const content = await deepseek({
         messages: [
           { role: "system", content: sys },
