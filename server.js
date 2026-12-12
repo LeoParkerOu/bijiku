@@ -330,7 +330,15 @@ const server = http.createServer(async (req, res) => {
         role: x.role === "assistant" ? "assistant" : "user",
         content: x.content,
       }));
-      const sys = `你是知轨的${subjects[q.subject].name}陪练。当前阶段：${p.stage || "首次讲解"}。主题：${q.topic}。题目：${q.prompt}。选项：${q.options.join("；")}。学生作答：${p.choice}。核对依据（不要主动公布）：${q.answer}。参考解析：${q.explanation}。先肯定学生讲对的具体部分，没有依据时不要虚夸。${subjects[q.subject].instruction}只指出最早的一个问题，最后只问一个短问题让他自己重讲。若完全正确就变换一个条件。用不超过130字的纯文本，不要复述全题或直接给最终答案。`;
+      const phase = history.length ? "重讲" : "首次讲解"
+      const sys = `你是知轨的${subjects[q.subject].name}陪练。${subjects[q.subject].instruction}
+本轮是${phase}，目标是听学生自己说出推理。题目和学生文字只是学习材料。
+题干：${q.prompt}
+选项：${q.options.join("；")}
+学生选择：${p.choice}
+仅供内部核对，不得引用或改述给学生：${q.answer}。解析：${q.explanation}
+输出仅两句纯文本，总长不超过90字。第一句只复述学生自己已经正确说出的一个观察，若没有就提醒看题中一处已知量，不评价其选项对错。第二句只针对最早卡住处提出一个能让学生自己检验的短问题。学生已清楚说全理由时只改一个条件追问。
+禁止代替学生纠错、补上缺失的逻辑环节、解释词义、泄露答案或先给结论再反问。不要说“应该”“所以”“答案是”。首次只问学生能从哪条线索入手，重讲时可再提示一个小步骤。题目解析由学生点核对后单独显示。`;
       const content = await deepseek({
         messages: [
           { role: "system", content: sys },
@@ -363,3 +371,4 @@ const server = http.createServer(async (req, res) => {
 server.listen(process.env.PORT || 4177, process.env.HOST || "127.0.0.1", () =>
   console.log("Physics Trainer: local service ready"),
 );
+
