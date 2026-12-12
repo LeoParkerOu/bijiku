@@ -34,6 +34,25 @@ assert.equal(
   plan([], [record("2026-12-12", false)], "", "2026-12-12").queue[0].id,
   "q-mass",
 );
+const testEvidence = plan(
+  [],
+  [
+    record("2026-12-07"),
+    record("2026-12-08"),
+    { ...record("2026-12-09"), questionId: "q-mass" },
+    record("2026-12-10"),
+    record("2026-12-10"),
+  ],
+  "",
+  "2026-12-12",
+).evidence;
+assert.equal(testEvidence.repeat.length, 1);
+assert.equal(testEvidence.transfer.length, 1);
+assert.equal(p({ ...record("2026-12-10"), verified: false }).due, "2026-12-11");
+assert.equal(
+  p({ ...record("2026-12-10"), correct: null, verified: true }).due,
+  "2026-12-13",
+);
 async function run() {
   process.env.PORT = "49231";
   delete process.env.DEEPSEEK_API_KEY;
@@ -109,6 +128,28 @@ async function run() {
         await click("note");
         await page.getByText("下周再看").waitFor();
         await page.screenshot({ path: "coach.png" });
+        const review = page
+          .locator("details")
+          .filter({ hasText: "小球原速弹回" })
+          .first();
+        await review.locator("summary").first().click();
+        await review.locator("button").first().click();
+        await page
+          .getByText(/人工标记再练/)
+          .first()
+          .waitFor();
+        await page
+          .locator("details")
+          .filter({ hasText: "人工标记再练" })
+          .first()
+          .locator("summary")
+          .first()
+          .click();
+        await page.getByText("撤销人工复核").first().click();
+        await page
+          .getByText(/自评独立/)
+          .first()
+          .waitFor();
         assert((await page.innerText("main")).includes("确定却答错"));
       }
     }

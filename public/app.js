@@ -337,7 +337,7 @@ function audio() {
         if (rec.state === "recording") rec.stop();
       }, 90000);
       document.querySelector("[data-a=record]").textContent = "■ 停止录音";
-      $("status").textContent = "录音中，最长 90 秒。发送后可在复盘中回听。";
+      $("status").textContent = "录音中，最长 90 秒。转写后录音会留档。";
     } catch (x) {
       stream.getTracks().forEach((t) => t.stop());
       throw x;
@@ -346,6 +346,19 @@ function audio() {
 }
 async function act(a) {
   let [k, v] = a.split(":");
+  if (k === "outline") {
+    let text =
+      "这周你觉得哪次讲得最清楚？\n" +
+      agenda +
+      "\n最后一起选一个下次要验证的变化。";
+    try {
+      await navigator.clipboard.writeText(text);
+      $("copyState").textContent = "已复制，可直接用来讨论";
+    } catch {
+      $("copyState").textContent = text;
+    }
+    return;
+  }
   if (k === "login") {
     await api("login", $("key").value);
     return start();
@@ -370,7 +383,9 @@ async function act(a) {
           ? D.sel.filter((x) => x !== o)
           : D.sel.concat(o);
     }
+    let status = $("status").textContent;
     draw();
+    $("status").textContent = status;
     $("talk").value = t;
     return;
   }
@@ -420,6 +435,8 @@ async function act(a) {
     return start("home");
   }
   if (k === "verify") {
+    if ($("note").value.trim() || $("focus").value !== (S.focus || ""))
+      throw Error("请先保存刚才编辑的复盘与重点");
     await api("verify", { id: v });
     return start("coach");
   }
@@ -433,6 +450,12 @@ document.addEventListener("click", async (ev) => {
   if (!b || busy) return;
   const a = b.dataset.a || b.id;
   if (rec?.state === "recording" && a !== "record") return;
+  if (
+    ["home", "bank", "coach", "logout"].includes(a) &&
+    ($("talk")?.value.trim() || $("note")?.value.trim()) &&
+    !confirm("离开会丢失还没发送的内容，继续吗？")
+  )
+    return;
   busy = true;
   b.disabled = true;
   try {
@@ -445,6 +468,7 @@ document.addEventListener("click", async (ev) => {
   }
 });
 start();
+var agenda;
 function coach() {
   const all = S.records.slice().reverse(),
     recent = all.filter(
@@ -460,30 +484,61 @@ function coach() {
     );
   let q = (r) => S.rows.find((x) => x.id === r.questionId);
   let risk = (r) =>
-    r.correct === false && r.confidence === "确定"
-      ? 3
-      : r.grade !== "独立"
-        ? 2
-        : 1;
+    r.verified === true
+      ? 0
+      : r.verified === false
+        ? 4
+        : r.correct === false && r.confidence === "确定"
+          ? 3
+          : r.grade !== "独立"
+            ? 2
+            : 1;
   let picks = recent
     .slice()
     .sort((a, b) => risk(b) - risk(a))
     .filter((r, i, l) => l.findIndex((x) => q(x)?.topic === q(r)?.topic) === i)
     .slice(0, 3);
+  agenda = picks.length
+    ? picks
+        .map((r, i) => i + 1 + "．" + q(r)?.title + "\n" + q(r)?.ask)
+        .join("\n")
+    : "小车匀速转过半圈后，速度和动能各有什么变化？";
+  function metric(label, list, hint) {
+    return (
+      "<details><summary>" +
+      label +
+      "　<b>" +
+      (list.length
+        ? list.filter((x) => x.passed).length +
+          " / " +
+          list.length +
+          " 次独立完成"
+        : "暂无样本") +
+      "</b></summary><p>" +
+      hint +
+      "</p>" +
+      list.map((x) => entry(all.find((r) => r.id === x.id))).join("") +
+      "</details>"
+    );
+  }
   function entry(r) {
     let x = q(r),
       label =
-        r.correct === null
-          ? r.verified
+        r.verified === false
+          ? "人工标记再练"
+          : r.verified === true
             ? "人工通过"
-            : "核对列式"
-          : r.correct
-            ? r.grade === "独立"
-              ? "自评独立"
-              : "答对待确认"
-            : r.confidence === "确定"
-              ? "确定却答错"
-              : "答错";
+            : r.correct === null
+              ? r.verified
+                ? "人工通过"
+                : "核对列式"
+              : r.correct
+                ? r.grade === "独立"
+                  ? "自评独立"
+                  : "答对待确认"
+                : r.confidence === "确定"
+                  ? "确定却答错"
+                  : "答错";
     return (
       "<details><summary><small>" +
       new Date(r.createdAt).toLocaleDateString("zh-CN", {
@@ -497,8 +552,17 @@ function coach() {
       (r.first ? "<span>“" + e(r.first.slice(0, 72)) + "”</span>" : "") +
       "</summary><p>" +
       e(x?.prompt) +
+      (x?.options?.length
+        ? "<br>" +
+          x.options
+            .map((o, i) => String.fromCharCode(65 + i) + "　" + e(o))
+            .join("<br>")
+        : "") +
       "</p>选择或列式　" +
       e(r.text) +
+      (x?.answer
+        ? "<p>参考答案　" + e([x.answer].flat().join("、")) + "</p>"
+        : "") +
       (r.chat || [])
         .map(
           (c) =>
@@ -519,10 +583,14 @@ function coach() {
             '"></audio>',
         )
         .join("") +
-      (r.correct === null && r.kind === "复盘"
+      (r.correct !== false && r.kind === "复盘"
         ? btn(
             "verify:" + r.id,
-            r.verified ? "撤销人工确认" : "确认已独立算对",
+            typeof r.verified === "boolean"
+              ? "撤销人工复核"
+              : r.grade === "独立"
+                ? "还没讲清 · 标为再练"
+                : "确认独立完成",
             "primary wide",
           )
         : "") +
@@ -545,6 +613,20 @@ function coach() {
     (picks.length
       ? picks.map(entry).join("")
       : "<section><b>纸卷第 11、14 题 · 等待口述验证</b><p>他判断匀速圆周运动的动能不变，又选了速度变化必然改变动能。先请他讲讲，小车转过半圈后，速度和动能各有什么变化？</p><small>过去一周还没有完整讲解。</small></section>") +
+    btn("outline", "复制本周讨论提纲", "primary wide") +
+    '<p id="copyState"></p>' +
+    title("练习效果", "近 7 天 · 按首次作答统计") +
+    metric(
+      "到期原题",
+      S.evidence.repeat,
+      "只统计到了复习日期再做的题，提前练习不计入。",
+    ) +
+    metric(
+      "同主题新题",
+      S.evidence.transfer,
+      "之前练过该主题，隔天或更晚第一次做的新题。题目难度不同，建议结合原话判断。",
+    ) +
+    "<small>独立完成依据答题结果和学生自评，人工复核优先。点开可查看原话。</small>" +
     title("下次练什么", "重点会影响新题顺序") +
     '<section><select id="focus"><option value="">按学习记录自动推荐</option>' +
     S.topics

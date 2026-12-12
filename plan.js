@@ -150,6 +150,14 @@ function plan(original, records, focus, today = day()) {
         r.kind === "复盘" ||
         (r.kind === "答案" && typeof r.correct === "boolean"),
     );
+  // Only first attempts on each local date can contribute evidence.
+  const evidence = { repeat: [], transfer: [] };
+  const firstTopic = new Map();
+  for (const r of results) {
+    const topic = qs.find((q) => q.id === r.questionId)?.topic;
+    if (topic && !firstTopic.has(topic))
+      firstTopic.set(topic, day(r.createdAt));
+  }
   let rows = qs.map((q) => {
     let seen = new Set(),
       level = 0,
@@ -161,11 +169,18 @@ function plan(original, records, focus, today = day()) {
       if (seen.has(d)) continue;
       seen.add(d);
       weak =
-        !r.verified &&
-        (r.correct !== true ||
-          r.grade !== "独立" ||
-          r.confidence !== "确定" ||
-          !r.first);
+        r.verified === false ||
+        (!r.verified &&
+          (r.correct !== true ||
+            r.grade !== "独立" ||
+            r.confidence !== "确定" ||
+            !r.first));
+      if (r.kind === "复盘" && d >= shift(today, -6) && d <= today) {
+        const sample = { id: r.id, passed: !weak };
+        if (due && d >= due) evidence.repeat.push(sample);
+        if (!last && firstTopic.get(q.topic) < d)
+          evidence.transfer.push(sample);
+      }
       if (weak) level = 0;
       else if (!due || d >= due) level = Math.min(5, level + 1);
       if (weak || !due || d >= due)
@@ -228,6 +243,7 @@ function plan(original, records, focus, today = day()) {
   if (deferred.length) list.splice(3, 0, ...deferred);
   return {
     rows,
+    evidence,
     topics,
     done,
     due: due.length,

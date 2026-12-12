@@ -99,7 +99,8 @@ const server = http.createServer(async (req, res) => {
         });
         return json({
           ...p,
-          rows: p.rows.map(clean),
+          evidence: coach ? p.evidence : undefined,
+          rows: coach ? p.rows : p.rows.map(clean),
           queue: p.queue.map(clean),
           extra: p.extra && clean(p.extra),
           coach,
@@ -124,10 +125,11 @@ const server = http.createServer(async (req, res) => {
         let p = JSON.parse(await body(req)),
           s = read(),
           r = s.records.find(
-            (r) => r.id === p.id && r.kind === "复盘" && r.correct === null,
+            (r) => r.id === p.id && r.kind === "复盘" && r.correct !== false,
           );
         if (!r) return json({}, 400);
-        r.verified = !r.verified;
+        if (typeof r.verified === "boolean") delete r.verified;
+        else r.verified = r.grade !== "独立";
         write(s);
         return json({});
       }
@@ -281,6 +283,7 @@ const server = http.createServer(async (req, res) => {
           "a.wav",
         );
         const r = await fetch("https://api.deepseek.com/v1/tools/asr", {
+          signal: AbortSignal.timeout(45000),
           method: "POST",
           headers: { Authorization: "Bearer " + process.env.DEEPSEEK_API_KEY },
           body: fd,
