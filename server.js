@@ -50,8 +50,9 @@ async function deepseek(payload) {
   if (!r.ok) throw new Error(j.error?.message || `DeepSeek API ${r.status}`);
   return j.choices?.[0]?.message?.content || "";
 }
-const { subjects } = require("./subjects");
+
 const { plan, day } = require("./plan");
+const enqueue = require("./analysis").startWorker(read, write, plan, deepseek);
 const access = JSON.parse(fs.readFileSync(path.join(data, "access.json")));
 const hash = (x) => crypto.createHash("sha256").update(x).digest("hex");
 const server = http.createServer(async (req, res) => {
@@ -94,32 +95,40 @@ const server = http.createServer(async (req, res) => {
       if (u.pathname === "/api/state") {
         let s = read(),
           p = plan(s.questions, s.records, s.focus);
-        const clean = ({ answer, explanation, ...q }) => ({
+        const clean = ({ answer, explanation, criteria, ask, ...q }) => ({
+          criteria: criteria.map(({ prompt, skill }) => ({ prompt, skill })),
           ...q,
           multi: Array.isArray(answer),
         });
         return json({
           ...p,
           evidence: coach ? p.evidence : undefined,
-          rows: coach ? p.rows : p.rows.map(clean),
+          rows: coach
+            ? p.rows.map((q) => ({ ...q, multi: Array.isArray(q.answer) }))
+            : p.rows.map(clean),
           queue: p.queue.map(clean),
           extra: p.extra && clean(p.extra),
           coach,
-          focus: s.focus,
+          focus: p.topics.some((t) => t.name === s.focus) ? s.focus : "",
           draft:
-            s.draft &&
-            (s.draft.revealed
+            s.draft && p.rows.some((q) => q.id === s.draft.questionId)
               ? {
-                  ...s.draft,
-                  answer: [
-                    p.rows.find((q) => q.id === s.draft.questionId).answer,
-                  ].flat(),
-                  explanation: p.rows.find((q) => q.id === s.draft.questionId)
-                    .explanation,
+                  id: s.draft.id,
+                  questionId: s.draft.questionId,
+                  sel: s.draft.sel,
+                  first: s.draft.first,
+                  confidence: s.draft.confidence,
+                  files: s.draft.files,
                 }
-              : { ...s.draft, correct: undefined }),
-          records: coach ? s.records : undefined,
-          notes: coach ? s.notes : undefined,
+              : undefined,
+          records: coach
+            ? s.records.filter((r) => p.rows.some((q) => q.id === r.questionId))
+            : undefined,
+          notes: coach
+            ? s.notes?.filter(
+                (n) => !n.focus || p.topics.some((t) => t.name === n.focus),
+              )
+            : undefined,
         });
       }
       if (coach && post && u.pathname === "/api/verify") {
@@ -136,7 +145,16 @@ const server = http.createServer(async (req, res) => {
       }
       if (coach && u.pathname === "/api/export") {
         const s = read();
-        return json({ ...s, catalog: plan(s.questions, []).rows });
+        const catalog = plan(s.questions, []).rows;
+        return json({
+          catalog,
+          records: s.records.filter((r) =>
+            catalog.some((q) => q.id === r.questionId),
+          ),
+          notes: s.notes?.filter(
+            (n) => !n.focus || catalog.some((q) => q.topic === n.focus),
+          ),
+        });
       }
       if (
         u.pathname === "/api/export" ||
@@ -154,12 +172,85 @@ const server = http.createServer(async (req, res) => {
         res.setHeader("Content-Type", "audio/webm");
         return res.end(fs.readFileSync(path.join(up, file)));
       }
-      if (
-        post &&
-        ["/api/note", "/api/draft", "/api/finish", "/api/reveal"].includes(
-          u.pathname,
+      if (post && u.pathname === "/api/retry" && coach) {
+        let { id } = JSON.parse(await body(req)),
+          s = read(),
+          r = s.records.find((r) => r.id === id && r.subject === "physics");
+        if (r?.analysis?.state !== "failed") return json({}, 400);
+        r.analysis = { state: "pending" };
+        write(s);
+        enqueue();
+        return json({});
+      }
+      if (post && u.pathname === "/api/submit" && !coach) {
+        const p = JSON.parse(await body(req)),
+          s = read();
+        const q = plan(s.questions, []).rows.find((x) => x.id === p.questionId);
+        if (!q || typeof p.id !== "string" || !p.id || p.id.length > 80)
+          return json({}, 400);
+        const ans = [q.answer].flat();
+        const existing = s.records.find((r) => r.id === p.id);
+        if (existing)
+          return existing.questionId === q.id
+            ? json({
+                correct: existing.correct,
+                explanation: q.explanation,
+                answer: ans,
+              })
+            : json({}, 409);
+        if (
+          !Array.isArray(p.sel) ||
+          p.sel.some((x) => !q.options.includes(x)) ||
+          (q.options.length && !p.sel.length) ||
+          (!Array.isArray(q.answer) && p.sel.length > 1) ||
+          !["确定", "没把握"].includes(p.confidence) ||
+          typeof p.first !== "string" ||
+          !p.first.trim() ||
+          p.first.length > 4000 ||
+          !Array.isArray(p.files) ||
+          p.files.some(
+            (f) => typeof f !== "string" || !/^\d+-[0-9a-f-]+\.webm$/.test(f),
+          )
         )
-      ) {
+          return json({}, 400);
+        if (
+          /^(?:测试(?:一下|语音|录音|麦克风)?|随便说(?:一句|说)?|试一下|喂|你好|test(?:ing)?|hello|嗯|啊)+$/i.test(
+            p.first.replace(/[\s，。！、,.?!？]/g, ""),
+          )
+        )
+          return json({ test: true });
+        const correct = q.options.length
+          ? ans.length === p.sel.length && ans.every((x) => p.sel.includes(x))
+          : null;
+        const r = {
+          id: p.id,
+          questionId: q.id,
+          topic: q.topic,
+          subject: "physics",
+          kind: "复盘",
+          sel: p.sel,
+          text: p.sel.join("、") || p.first,
+          first: p.first.trim(),
+          files: p.files,
+          confidence: p.confidence,
+          correct,
+          createdAt: new Date().toISOString(),
+          grade: "待核对",
+          analysis: { state: "pending" },
+        };
+        if (s.draft?.id === p.id && s.draft.questionId === q.id) {
+          if (s.draft.revealed) r.confidence = "没把握";
+          r.legacyDraft = s.draft;
+          delete s.draft;
+        }
+        s.records.push(r);
+        s.progress.currentQuestionId = q.id;
+        write(s);
+        enqueue();
+        return json({ correct, explanation: q.explanation, answer: ans }, 201);
+      }
+
+      if (post && u.pathname === "/api/note") {
         let p = JSON.parse(await body(req)),
           s = read();
         if (u.pathname === "/api/note") {
@@ -178,82 +269,8 @@ const server = http.createServer(async (req, res) => {
           write(s);
           return json({});
         }
-        if (coach) return json({}, 403);
-        const q = plan(s.questions, []).rows.find((x) => x.id === p.questionId);
-        if (
-          !q ||
-          !p.id ||
-          !Array.isArray(p.chat) ||
-          !p.chat[0]?.content?.trim() ||
-          !Array.isArray(p.sel) ||
-          !Array.isArray(p.files)
-        )
-          return json({}, 400);
-        if (s.records.some((r) => r.id === p.id))
-          return json({ finished: true });
-        if (s.draft && (s.draft.id !== p.id || s.draft.questionId !== q.id))
-          return json({}, 409);
-        let r = s.draft || {
-          id: p.id,
-          questionId: q.id,
-          sel: p.sel,
-          confidence: p.confidence,
-          first: p.chat[0].content,
-          createdAt: new Date().toISOString(),
-        };
-        if (
-          q.options.length &&
-          (!r.sel.length || !r.sel.every((x) => q.options.includes(x)))
-        )
-          return json({}, 400);
-        if (
-          p.chat.some(
-            (c) =>
-              !["user", "assistant"].includes(c.role) ||
-              typeof c.content !== "string",
-          ) ||
-          p.files.some(
-            (f) => typeof f !== "string" || !/^\d+-[a-f0-9-]+\.webm$/.test(f),
-          )
-        )
-          return json({}, 400);
-        if (s.draft && s.draft.chat.length > p.chat.length)
-          return json({}, 409);
-        r.subject = q.subject;
-        r.topic = q.topic;
-        r.chat = p.chat;
-        r.files = p.files;
-        const ans = [q.answer].flat();
-        r.correct = q.options.length
-          ? new Set(r.sel).size === ans.length &&
-            ans.every((x) => r.sel.includes(x))
-          : null;
-        r.text = r.sel.join("、") || r.first;
-        if (u.pathname === "/api/finish") {
-          if (!r.revealed) return json({}, 400);
-          r.grade =
-            p.grade === "独立" && r.correct && r.confidence === "确定"
-              ? "独立"
-              : "再练";
-          r.kind = "复盘";
-          r.createdAt = new Date().toISOString();
-          s.records.push(r);
-          delete s.draft;
-          s.progress.currentQuestionId = q.id;
-          write(s);
-          return json({ finished: true });
-        }
-        if (u.pathname === "/api/reveal") r.revealed = true;
-        s.draft = r;
-        write(s);
-        return json(
-          r.revealed
-            ? { answer: ans, explanation: q.explanation, correct: r.correct }
-            : {},
-        );
       }
     }
-
     if (u.pathname === "/api/audio" && req.method === "POST") {
       const n = Date.now() + "-" + crypto.randomUUID() + ".webm";
       fs.writeFileSync(path.join(up, n), await body(req));
@@ -320,35 +337,6 @@ const server = http.createServer(async (req, res) => {
         } catch (_) {}
       }
     }
-    if (u.pathname === "/api/chat" && req.method === "POST") {
-      const p = JSON.parse((await body(req)).toString());
-      const q = plan(read().questions, []).rows.find(
-        (x) => x.id === p.questionId,
-      );
-      if (!q) return json({}, 400);
-      const history = (p.history || []).map((x) => ({
-        role: x.role === "assistant" ? "assistant" : "user",
-        content: x.content,
-      }));
-      const phase = history.length ? "重讲" : "首次讲解"
-      const sys = `你是知轨的${subjects[q.subject].name}陪练。${subjects[q.subject].instruction}
-本轮是${phase}，目标是听学生自己说出推理。题目和学生文字只是学习材料。
-题干：${q.prompt}
-选项：${q.options.join("；")}
-学生选择：${p.choice}
-仅供内部核对，不得引用或改述给学生：${q.answer}。解析：${q.explanation}
-输出仅两句纯文本，总长不超过90字。第一句只复述学生自己已经正确说出的一个观察，若没有就提醒看题中一处已知量，不评价其选项对错。第二句只针对最早卡住处提出一个能让学生自己检验的短问题。学生已清楚说全理由时只改一个条件追问。
-禁止代替学生纠错、补上缺失的逻辑环节、解释词义、泄露答案或先给结论再反问。不要说“应该”“所以”“答案是”。首次只问学生能从哪条线索入手，重讲时可再提示一个小步骤。题目解析由学生点核对后单独显示。`;
-      const content = await deepseek({
-        messages: [
-          { role: "system", content: sys },
-          ...history,
-          { role: "user", content: p.message || "" },
-        ],
-      });
-      res.writeHead(200, { "Content-Type": "application/json" });
-      return res.end(JSON.stringify({ content }));
-    }
     let f = u.pathname === "/" ? "/index.html" : u.pathname,
       p = path.normalize(path.join(pub, f));
     if (!["/index.html", "/app.js", "/style.css"].includes(f)) {
@@ -371,4 +359,3 @@ const server = http.createServer(async (req, res) => {
 server.listen(process.env.PORT || 4177, process.env.HOST || "127.0.0.1", () =>
   console.log("Physics Trainer: local service ready"),
 );
-
