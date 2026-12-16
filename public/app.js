@@ -124,6 +124,7 @@ function reference(q) {
   );
 }
 function shown(a) {
+  if (a?.state === "legacy") return "<p>之前的练习，可回看讲解和参考解析。</p>";
   if (a?.state === "pending")
     return '<p class="waiting">正在核对你的讲解，可以先做下一题，稍后从练习记录查看。</p>';
   if (a?.state === "failed") return "<p>暂时没能完成点评，请先看下方解析。</p>";
@@ -235,7 +236,7 @@ function home() {
 const tag = (s) => '<span class="ink">' + e(s) + "</span>";
 function record(r, q) {
   const a = r.analysis || {};
-  const play = (files) =>
+  const audioList = (files) =>
     (files || [])
       .map(
         (f) =>
@@ -244,6 +245,14 @@ function record(r, q) {
           '"></audio>',
       )
       .join("");
+  const play = (files) =>
+    files?.length
+      ? '<details class="listen"><summary>回听录音 · ' +
+        files.length +
+        " 段</summary>" +
+        audioList(files) +
+        "</details>"
+      : "";
   return (
     "<small>" +
     new Date(r.createdAt).toLocaleTimeString("zh-CN", {
@@ -358,9 +367,13 @@ function coach() {
         )
         .join("") +
       "<h3>讲解点" +
-      (past && !item.snapshot ? " · 按现有题库还原" : "") +
+      (past && !item.snapshot && !item.analysis?.items
+        ? " · 按现有题库还原"
+        : "") +
       "</h3><ol>" +
-      q.criteria.map((c) => "<li>" + e(c.prompt) + "</li>").join("") +
+      ((past && !item.snapshot && item.analysis?.items) || q.criteria)
+        .map((c) => "<li>" + e(c.prompt) + "</li>")
+        .join("") +
       "</ol>" +
       reference(q) +
       "</article><aside>" +
@@ -471,6 +484,7 @@ async function start(page) {
   history.replaceState({ page: view }, "");
 }
 function show(page) {
+  clearTimeout(poll);
   view = page;
   document.body.dataset.page = page;
   nav.innerHTML = (
@@ -883,6 +897,7 @@ async function act(a) {
     return coach();
   }
   if (k === "source") {
+    scrollTo(0, 0);
     tab = "past";
     let r = S.records[v];
     dates.past = cn(r.createdAt);

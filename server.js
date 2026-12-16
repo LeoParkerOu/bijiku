@@ -161,14 +161,25 @@ const server = http.createServer(async (req, res) => {
           history: coach
             ? undefined
             : p.records
-                .filter((r) => r.snapshot)
+                .filter(
+                  (r) =>
+                    r.snapshot ||
+                    (r.analysis?.items &&
+                      Array.isArray(r.sel) &&
+                      r.first &&
+                      r.id),
+                )
                 .slice(-60)
                 .reverse()
                 .map((r) => ({
                   id: r.id,
-                  title: r.snapshot.title,
+                  title:
+                    r.snapshot?.title ||
+                    p.rows.find((x) => x.id === r.questionId).title,
                   createdAt: r.createdAt,
-                  state: r.follow?.analysis.state || r.analysis.state,
+                  state: r.snapshot
+                    ? r.follow?.analysis.state || r.analysis.state
+                    : "legacy",
                 })),
         });
       }
@@ -177,8 +188,39 @@ const server = http.createServer(async (req, res) => {
           p = post
             ? JSON.parse(await body(req))
             : { id: u.searchParams.get("id") },
-          r = s.records.find((x) => x.id === p.id && x.snapshot);
+          r = s.records.find(
+            (x) =>
+              x.id === p.id &&
+              (x.snapshot ||
+                (!post &&
+                  x.analysis?.items &&
+                  x.first &&
+                  Array.isArray(x.sel))),
+          );
         if (!r) return json({}, 404);
+        if (!r.snapshot) {
+          const q = plan(s.questions, []).rows.find(
+            (x) => x.id === r.questionId,
+          );
+          if (!q) return json({}, 404);
+          return json({
+            id: r.id,
+            state: "legacy",
+            first: r.first,
+            sel: r.sel,
+            correct: r.correct,
+            q: {
+              ...q,
+              criteria: r.analysis.items.map(({ skill, prompt, standard }) => ({
+                skill,
+                prompt,
+                standard,
+              })),
+            },
+            answer: [q.answer].flat(),
+            explanation: q.explanation,
+          });
+        }
         if (post) {
           if (
             !r.analysis?.ask ||
