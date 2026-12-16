@@ -1,0 +1,164 @@
+const fs = require("fs"),
+  assert = require("node:assert/strict"),
+  { plan, day } = require("./plan");
+const file = __dirname + "/data/lessons.json";
+function load() {
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : {};
+}
+function daily(s) {
+  const lessons = load(),
+    today = day();
+  const catalog = new Map(plan(s.questions, []).rows.map((q) => [q.id, q])),
+    additional = [];
+  for (const [date, l] of Object.entries(lessons).sort())
+    if (l.live && date <= today)
+      for (const { q } of l.live.items) {
+        if (!catalog.has(q.id)) {
+          additional.push(q);
+          catalog.set(q.id, q);
+        }
+      }
+  const p = plan(s.questions, s.records, s.focus, today, additional),
+    live = lessons[today]?.live;
+  p.records = s.records.filter(
+    (r) => catalog.has(r.questionId) || r.snapshot?.subject === "physics",
+  );
+  p.queue = (live?.items || [])
+    .map(({ q, mode }) => ({ ...q, reason: mode }))
+    .filter(
+      (q) =>
+        !p.records.some(
+          (r) =>
+            r.questionId === q.id &&
+            day(r.createdAt) === p.today &&
+            r.lesson === live.version,
+        ),
+    );
+  p.total = live?.items.length || 0;
+  p.version = live?.version;
+  p.done = p.total - p.queue.length;
+  p.lessons = lessons;
+  delete p.extra;
+  return p;
+}
+function feedback(r) {
+  const a = r.analysis || {},
+    b = r.follow?.analysis;
+  return {
+    id: r.id,
+    state: a.state,
+    feedback: a.feedback,
+    ask: a.ask,
+    quote: a.quote,
+    reply: r.follow?.first,
+    second: b?.feedback,
+    secondState: b?.state,
+  };
+}
+module.exports = { daily, feedback };
+if (require.main === module) {
+  const [action, arg, expected] = process.argv.slice(2);
+  const lock = fs.openSync(file + ".lock", "wx", 0o600);
+  try {
+    const book = load(),
+      s = require("./data/state.json");
+    let date, version;
+    if (action === "draft") {
+      const input = JSON.parse(
+        fs.readFileSync(arg, "utf8").replace(/^\uFEFF/, ""),
+      );
+      date = input.date;
+      assert(
+        /^\d{4}-\d\d-\d\d$/.test(date) && day(date) === date && date >= day(),
+      );
+      assert(input.items.length > 0);
+      const seen = new Set(),
+        rows = daily(s).rows;
+      const items = input.items.map((x) => {
+        const q = x.q || rows.find((q) => q.id === x.id);
+        assert(q && /^q-[a-z0-9-]+$/.test(q.id) && !seen.has(q.id));
+        if (x.q)
+          assert(
+            !rows.some((y) => y.id === q.id) &&
+              !Object.values(book).some((l) =>
+                l.live?.items.some((y) => y.q.id === q.id),
+              ),
+          );
+        seen.add(q.id);
+        assert(
+          Array.isArray(q.options) &&
+            new Set(q.options).size === q.options.length,
+        );
+        const answers = [q.answer].flat();
+        assert(
+          answers.length &&
+            new Set(answers).size === answers.length &&
+            answers.every(
+              (a) => a && (!q.options.length || q.options.includes(a)),
+            ),
+        );
+        assert(q.criteria.length >= 1 && q.criteria.length <= 3);
+        for (const v of [
+          x.mode,
+          x.why,
+          x.goal,
+          x.watch,
+          x.next,
+          q.title,
+          q.topic,
+          q.prompt,
+          q.explanation,
+          x.oral,
+          ...answers,
+          ...q.options,
+          ...q.criteria.flatMap((c) => [c.skill, c.prompt, c.standard]),
+        ])
+          assert(typeof v === "string" && v.trim());
+        const source =
+          x.from &&
+          s.records.findLast(
+            (r) => r.questionId === x.from && day(r.createdAt) === x.on,
+          );
+        if (x.from) assert(source);
+        return {
+          mode: x.mode,
+          why: x.why,
+          goal: x.goal,
+          watch: x.watch,
+          next: x.next,
+          source: source?.id,
+          q: { stage: 0, ...q, subject: "physics", oral: x.oral },
+        };
+      });
+      version = require("crypto")
+        .createHash("sha256")
+        .update(JSON.stringify([date, items]))
+        .digest("hex")
+        .slice(0, 12);
+      const entry = (book[date] ??= {});
+      assert(
+        !entry.live &&
+          (!entry.draft || [version, expected].includes(entry.draft.version)),
+      );
+      entry.draft = { items, version };
+    } else {
+      assert.equal(action, "publish");
+      date = arg;
+      const l = book[date];
+      assert(
+        date >= day() && expected && l?.draft?.version === expected && !l.live,
+      );
+      version = expected;
+      l.live = l.draft;
+      delete l.draft;
+    }
+    fs.writeFileSync(file + ".tmp", JSON.stringify(book, null, 2), {
+      mode: 0o600,
+    });
+    fs.renameSync(file + ".tmp", file);
+    console.log(action, date, version);
+  } finally {
+    fs.closeSync(lock);
+    fs.unlinkSync(file + ".lock");
+  }
+}

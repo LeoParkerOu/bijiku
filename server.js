@@ -52,6 +52,7 @@ async function deepseek(payload) {
 }
 
 const { plan, day } = require("./plan");
+const { daily, feedback } = require("./lesson");
 const enqueue = require("./analysis").startWorker(read, write, plan, deepseek);
 const access = JSON.parse(fs.readFileSync(path.join(data, "access.json")));
 const hash = (x) => crypto.createHash("sha256").update(x).digest("hex");
@@ -94,20 +95,54 @@ const server = http.createServer(async (req, res) => {
       }
       if (u.pathname === "/api/state") {
         let s = read(),
-          p = plan(s.questions, s.records, s.focus);
-        const clean = ({ answer, explanation, criteria, ask, ...q }) => ({
+          p = daily(s);
+        res.setHeader(
+          "Set-Cookie",
+          "lab=" +
+            cookie +
+            "; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=15552000",
+        );
+        const clean = ({
+          answer,
+          criteria,
+          id,
+          title,
+          prompt,
+          topic,
+          options,
+          last,
+          due,
+          stage,
+          reason,
+          level,
+          weak,
+        }) => ({
           criteria: criteria.map(({ prompt, skill }) => ({ prompt, skill })),
-          ...q,
+          id,
+          title,
+          prompt,
+          topic,
+          options,
+          last,
+          due,
+          stage,
+          reason,
+          level,
+          weak,
           multi: Array.isArray(answer),
         });
         return json({
-          ...p,
-          evidence: coach ? p.evidence : undefined,
+          today: p.today,
+          topics: p.topics,
+          done: p.done,
+          total: p.total,
+          version: p.version,
+          lessons: coach ? p.lessons : undefined,
           rows: coach
             ? p.rows.map((q) => ({ ...q, multi: Array.isArray(q.answer) }))
             : p.rows.map(clean),
           queue: p.queue.map(clean),
-          extra: p.extra && clean(p.extra),
+
           coach,
           focus: p.topics.some((t) => t.name === s.focus) ? s.focus : "",
           draft:
@@ -121,14 +156,60 @@ const server = http.createServer(async (req, res) => {
                   files: s.draft.files,
                 }
               : undefined,
-          records: coach
-            ? s.records.filter((r) => p.rows.some((q) => q.id === r.questionId))
-            : undefined,
-          notes: coach
-            ? s.notes?.filter(
-                (n) => !n.focus || p.topics.some((t) => t.name === n.focus),
-              )
-            : undefined,
+
+          records: coach ? p.records : undefined,
+          history: coach
+            ? undefined
+            : p.records
+                .filter((r) => r.snapshot)
+                .slice(-60)
+                .reverse()
+                .map((r) => ({
+                  id: r.id,
+                  title: r.snapshot.title,
+                  createdAt: r.createdAt,
+                  state: r.follow?.analysis.state || r.analysis.state,
+                })),
+        });
+      }
+      if (!coach && u.pathname === "/api/result") {
+        const s = read(),
+          p = post
+            ? JSON.parse(await body(req))
+            : { id: u.searchParams.get("id") },
+          r = s.records.find((x) => x.id === p.id && x.snapshot);
+        if (!r) return json({}, 404);
+        if (post) {
+          if (
+            !r.analysis?.ask ||
+            r.follow ||
+            typeof p.first !== "string" ||
+            !p.first.trim() ||
+            p.first.length > 2000 ||
+            !Array.isArray(p.files) ||
+            p.files.some(
+              (f) => typeof f !== "string" || !/^\d+-[0-9a-f-]+\.webm$/.test(f),
+            )
+          )
+            return json({}, 400);
+          r.follow = {
+            first: p.first.trim(),
+            files: p.files,
+            createdAt: new Date().toISOString(),
+            analysis: { state: "pending" },
+          };
+          write(s);
+          enqueue();
+        }
+        return json({
+          ...feedback(r),
+          q: r.snapshot,
+          first: r.first,
+          sel: r.sel,
+          correct: r.correct,
+          answer: [r.snapshot.answer].flat(),
+          explanation: r.snapshot.explanation,
+          oral: r.snapshot.oral,
         });
       }
       if (coach && post && u.pathname === "/api/verify") {
@@ -145,7 +226,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (coach && u.pathname === "/api/export") {
         const s = read();
-        const catalog = plan(s.questions, []).rows;
+        const catalog = daily(s).rows;
         return json({
           catalog,
           records: s.records.filter((r) =>
@@ -165,7 +246,10 @@ const server = http.createServer(async (req, res) => {
         const file = path.basename(u.pathname);
         if (
           !read().records.some(
-            (r) => r.files?.includes(file) || r.file === file,
+            (r) =>
+              r.follow?.files?.includes(file) ||
+              r.files?.includes(file) ||
+              r.file === file,
           )
         )
           return json({}, 404);
@@ -185,7 +269,9 @@ const server = http.createServer(async (req, res) => {
       if (post && u.pathname === "/api/submit" && !coach) {
         const p = JSON.parse(await body(req)),
           s = read();
-        const q = plan(s.questions, []).rows.find((x) => x.id === p.questionId);
+        const d = daily(s),
+          assigned = d.queue.find((x) => x.id === p.questionId),
+          q = assigned || d.rows.find((x) => x.id === p.questionId);
         if (!q || typeof p.id !== "string" || !p.id || p.id.length > 80)
           return json({}, 400);
         const ans = [q.answer].flat();
@@ -193,6 +279,8 @@ const server = http.createServer(async (req, res) => {
         if (existing)
           return existing.questionId === q.id
             ? json({
+                ...feedback(existing),
+                oral: existing.snapshot?.oral,
                 correct: existing.correct,
                 explanation: q.explanation,
                 answer: ans,
@@ -200,6 +288,7 @@ const server = http.createServer(async (req, res) => {
             : json({}, 409);
         if (
           !Array.isArray(p.sel) ||
+          new Set(p.sel).size !== p.sel.length ||
           p.sel.some((x) => !q.options.includes(x)) ||
           (q.options.length && !p.sel.length) ||
           (!Array.isArray(q.answer) && p.sel.length > 1) ||
@@ -224,6 +313,8 @@ const server = http.createServer(async (req, res) => {
           : null;
         const r = {
           id: p.id,
+          snapshot: q,
+          lesson: assigned ? d.version : undefined,
           questionId: q.id,
           topic: q.topic,
           subject: "physics",
@@ -247,7 +338,16 @@ const server = http.createServer(async (req, res) => {
         s.progress.currentQuestionId = q.id;
         write(s);
         enqueue();
-        return json({ correct, explanation: q.explanation, answer: ans }, 201);
+        return json(
+          {
+            ...feedback(r),
+            oral: q.oral,
+            correct,
+            explanation: q.explanation,
+            answer: ans,
+          },
+          201,
+        );
       }
 
       if (post && u.pathname === "/api/note") {

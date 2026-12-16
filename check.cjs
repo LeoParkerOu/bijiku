@@ -47,6 +47,7 @@ async function run() {
     "plan.js",
     "analysis.js",
     "server.js",
+    "lesson.js",
     "concepts.js",
   ])
     fs.cpSync(name, tmp + "/" + name, { recursive: true });
@@ -110,57 +111,78 @@ async function run() {
         .first()
         .click();
     await p.goto("http://localhost:49352");
-    for (const role of ["student", "coach"]) {
-      await p.fill("#key", role);
-      await click("login");
-      await p.waitForSelector(".hero");
-      assert(!(await p.innerText("body")).match(/化学|英语|undefined/));
-      assert.equal(await p.locator("footer a").count(), 2);
-      if (role === "student") {
-        const s = await p.evaluate(() =>
-          fetch("/api/state").then((r) => r.json()),
-        );
-        assert(
-          !s.rows.some((x) => x.answer || x.criteria.some((c) => c.standard)) &&
-            !s.records,
-        );
-        await click("q:q-turn");
-        assert.equal(await p.inputValue("#talk"), "测试一下");
-        await click("send");
-        await p.getByText(/未记入/).waitFor();
-        await p.fill("#talk", example);
-        await p.screenshot({ path: "practice.png", fullPage: true });
-        await click("send");
-        await p.waitForSelector("#end");
-        await click("next");
-        await p.waitForSelector("#talk");
-        await click("back");
-        await p.waitForSelector(".hero");
-        await p.click("#logout");
-      } else {
-        await p.waitForSelector("#note");
-        await p.locator(".record summary").first().click();
-        await p.waitForSelector(".mistake");
-        await p.screenshot({ path: "coach.png", fullPage: true });
-        assert.equal(await p.locator(".analysis section:visible").count(), 2);
-        assert.equal(await p.locator(".record .mistake:visible").count(), 1);
-        await p.selectOption("#focus", "动量与动能");
-        await p.fill("#note", "再看方向");
-        await click("note");
-        await p.waitForSelector(".last");
-      }
-    }
+    const state = () =>
+      p.evaluate(() => fetch("/api/state").then((r) => r.json()));
+    const date = require("./plan").day();
+    const input = tmp + "/input.json",
+      item = {
+        id: q.id,
+        mode: "变式",
+        why: "私有依据",
+        goal: "练习",
+        watch: "方向",
+        next: "复习",
+        oral: "参考口述",
+      };
+    fs.writeFileSync(input, JSON.stringify({ date, items: [item] }));
+    const runCLI = (...args) =>
+      require("child_process").execFileSync(
+        process.execPath,
+        [tmp + "/lesson.js", ...args],
+        { encoding: "utf8", stdio: "pipe" },
+      );
+    const version = runCLI("draft", input).trim().split(" ").at(-1);
+    assert.throws(() => runCLI("publish", date, "stale"));
+    await p.fill("#key", "student");
+    await click("login");
+    await p.waitForSelector(".spread");
+    let a1 = await state();
+    assert(
+      !a1.total &&
+        !a1.lessons &&
+        !JSON.stringify(a1).match(/私有依据|参考口述|"answer"|"standard"/),
+    );
+    runCLI("publish", date, version);
+    await p.reload();
+    await click("q:q-turn");
+    await p.fill("#talk", "保留草稿");
+    await p.goBack();
+    await p.waitForSelector(".spread");
+    await click("q:q-turn");
+    assert.equal(await p.inputValue("#talk"), "保留草稿");
+    await p.fill("#talk", "测试一下");
+    await click("send");
+    await p.waitForSelector('#status:has-text("试麦")');
+    sample.feedback = "注意动能看速率";
+    sample.ask = "动能公式中哪一个量变了？";
+    await p.fill("#talk", example);
+    await click("send");
+    await p.waitForSelector("#personal textarea");
+    assert((await p.innerText("#personal")).includes(sample.feedback));
+    sample.feedback = "已经分清方向和速率";
+    await p.fill("#talk", example);
+    await click("reply");
+    await p.waitForSelector('#personal:has-text("已经分清")');
+    assert(!(await p.locator("textarea").count()));
+    assert.equal((await state()).queue.length, 0);
+    await click("next");
+    await click("past:0");
+    await p.waitForSelector('#personal:has-text("已经分清")');
+    assert.equal(await p.locator("footer a").count(), 2);
+    await p.click("#logout");
+    await p.waitForSelector("#key");
+    await p.setViewportSize({ width: 1366, height: 840 });
+    await p.fill("#key", "coach");
+    await click("login");
+    await click("day:1");
+    await p.waitForSelector(".sheets");
+    assert((await p.innerText(".sheets")).includes(example));
+    await click("desk:plan");
+    await p.waitForSelector('.sheets:has-text("私有依据")');
+    assert(!(await p.innerText("body")).match(/化学|英语|undefined/));
     assert.deepEqual(errors, []);
-    let s = JSON.parse(fs.readFileSync(tmp + "/data/state.json"));
-    assert.equal(s.records.length, 2);
-    assert(!s.draft);
-    assert.equal(s.records[1].analysis.state, "ready");
     console.log(
-      "PASS",
-      ids.length,
-      "questions",
-      Object.values(points).reduce((n, q) => n + q.criteria.length, 0),
-      "points",
+      "PASS manual plans, access, draft, navigation, feedback, follow, history, coach",
     );
   } finally {
     await browser.close();

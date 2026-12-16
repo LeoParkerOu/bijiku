@@ -1308,3 +1308,215 @@ footer #logout {
 .record .analysis details {
   margin-left: 0;
 }
+
+body[data-page="coach"] main,
+body[data-page="coach"] header {
+  width: min(1210px, 94%);
+  max-width: none;
+}
+.spread,
+.sheets {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 5%;
+  margin: 24px 0 40px;
+}
+.spread {
+  grid-template-columns: 1.3fr 1fr;
+  align-items: center;
+}
+.spread h1 {
+  font: bold clamp(28px, 4vw, 42px)/1.3 var(--book);
+  margin: 12px 0;
+}
+.spread aside {
+  border-left: 1px solid var(--line);
+  padding-left: 10%;
+  font-size: 15px;
+}
+.spread figure {
+  max-width: 300px;
+  margin: auto;
+}
+.spread p,
+.log p {
+  color: var(--muted);
+}
+.spread .primary {
+  margin-top: 16px;
+}
+.logrow,
+.toolbar,
+.flip {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.logrow {
+  width: 100%;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding: 13px 0;
+  text-align: left;
+  gap: 4px;
+}
+.logrow:hover,
+.flip button:hover,
+.toolbar button:hover {
+  color: var(--blue);
+}
+.logrow small {
+  font-size: 13px;
+}
+.log {
+  margin-bottom: 50px;
+}
+.toolbar {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.toolbar input {
+  width: 162px;
+  padding: 6px 10px;
+  background: transparent;
+}
+.toolbar span {
+  margin-left: auto;
+}
+.ink,
+.sheets h3,
+#personal h3 {
+  color: var(--blue);
+  font-size: 15px;
+  font-weight: 600;
+}
+.sheets {
+  gap: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sheets article {
+  padding: 28px 7% 36px 0;
+}
+.sheets aside {
+  padding: 28px 5% 36px 7%;
+  border-left: 1px solid var(--line);
+  background: #fffefa;
+}
+.sheets h2 {
+  font: bold 21px/1.7 var(--book);
+  white-space: pre-line;
+  margin: 12px 0 20px;
+}
+.sheets h3,
+#personal h3,
+.spread h3 {
+  margin: 20px 0 4px;
+}
+.sheets p,
+#personal p,
+.ref p {
+  margin: 6px 0 12px;
+  white-space: pre-wrap;
+  line-height: 1.86;
+}
+.sheets ol {
+  padding-left: 1.4em;
+}
+.sheets li {
+  margin: 6px 0;
+}
+.sheets audio {
+  height: 34px;
+  width: min(270px, 100%);
+}
+.option {
+  padding: 8px 0;
+  border-bottom: 1px solid #e9e7de;
+}
+.option span {
+  display: inline-block;
+  width: 1.45em;
+}
+.ref {
+  border-top: 1px solid var(--line);
+  margin: 12px 0;
+  font-size: 15px;
+}
+.ref summary {
+  padding: 10px 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+blockquote {
+  margin: 14px 0;
+  padding: 6px 16px;
+  border-left: 3px solid var(--blue);
+  background: #eef1f9;
+  overflow-wrap: anywhere;
+}
+.flip {
+  justify-content: center;
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  background: var(--paper);
+  border-block: 1px solid var(--line);
+  padding: 7px 0;
+  gap: 6px;
+}
+.flip button {
+  min-width: 40px;
+  font-variant-numeric: tabular-nums;
+}
+.flip button:first-child {
+  margin-right: auto;
+}
+.flip button:last-child {
+  margin-left: auto;
+}
+.flip .here {
+  background: var(--blue);
+  color: white;
+  border-radius: 50%;
+  min-height: 40px;
+}
+.blank {
+  padding: 15vh 0;
+  text-align: center;
+  color: var(--muted);
+}
+#personal {
+  overflow-wrap: anywhere;
+}
+#personal textarea {
+  min-height: 76px;
+}
+@media (max-width: 760px) {
+  .spread,
+  .sheets {
+    display: block;
+  }
+  .spread aside {
+    padding: 0;
+    border: none;
+    margin: 20px 0;
+  }
+  .spread figure {
+    display: none;
+  }
+  .sheets article,
+  .sheets aside {
+    padding: 20px 6px;
+    border: none;
+  }
+  .toolbar {
+    gap: 8px;
+    font-size: 14px;
+  }
+  .flip {
+    position: static;
+  }
+}

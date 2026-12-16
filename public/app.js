@@ -98,81 +98,342 @@ const visible = () => true;
 
 const subjectName = () => "物理";
 function instructions() {
-  return '<h2>隔多久再练？</h2><p>先讲清概念，再换一个情境试试。独立答对、确定且讲清全部要点后，按期复习的间隔逐渐延长。</p><div class="steps">3 → 7 → 14 → 30 → 60 天</div><p>答错、没把握或讲解不完整时，明天到期。分析未完成和计算题暂按待复核安排。每天只计同题首次完成，提前做对不推迟复习。</p>';
+  return '<h2>复习时间仅供参考</h2><p>先讲清概念，再换一个情境试试。独立答对、确定且讲清全部要点后，按期复习的间隔逐渐延长。</p><div class="steps">3 → 7 → 14 → 30 → 60 天</div><p>答错、没把握或讲解不完整时，明天到期。分析未完成和计算题暂按待复核安排。每天只计同题首次完成，提前做对不推迟复习。</p>';
 }
-const issue = (r) =>
-  r.analysis?.items?.find((c) => c.status === "讲错") ||
-  r.analysis?.items?.find((c) => c.status === "部分") ||
-  r.analysis?.items?.find((c) => c.status === "未提及");
-function subjectReport(recent) {
-  const skills = new Map();
-  for (let r of recent) {
-    if (r.verified === true || r.analysis?.state !== "ready") continue;
-    for (let x of r.analysis.items)
-      if (x.status === "讲错")
-        skills.set(x.skill, (skills.get(x.skill) || 0) + 1);
-  }
-  let summary = [...skills]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
-    .map(([s, n]) => e(s) + " " + n + " 次")
-    .join("　");
-  let pending = recent.filter((r) => r.analysis?.state === "pending").length;
+const deskLink = new URLSearchParams(location.search).has("desk");
+let tab = "past",
+  dates = {},
+  poll,
+  followFiles = [];
+const cn = (t) => new Date(+new Date(t) + 28800000).toISOString().slice(0, 10);
+const move = (d, n) =>
+  new Date(Date.parse(d) + 86400000 * n).toISOString().slice(0, 10);
+const section = (title, value) =>
+  value ? "<h3>" + title + "</h3><p>" + e(value) + "</p>" : "";
+function reference(q) {
   return (
-    (pending
-      ? '<div class="rule">还有 ' +
-        pending +
-        " 份讲解在分析" +
-        btn("coach", "刷新结果", "secondary") +
-        "</div>"
-      : "") +
-    (summary
-      ? '<p class="issues"><small>近七天明确讲错的要点 · 未提及单独记录</small>' +
-        summary +
-        "</p>"
+    '<details class="ref"><summary>标准答案与解析</summary><b>' +
+    e([q.answer].flat().join("、")) +
+    "</b><p>" +
+    e(q.explanation) +
+    '</p></details><details class="ref"><summary>' +
+    (q.oral ? "示范讲解" : "逐点对照") +
+    "</summary><p>" +
+    e(q.oral || q.criteria.map((c) => c.standard).join("\n")) +
+    "</p></details>"
+  );
+}
+function shown(a) {
+  if (a?.state === "pending")
+    return '<p class="waiting">正在核对你的讲解，可以先做下一题，稍后从练习记录查看。</p>';
+  if (a?.state === "failed") return "<p>暂时没能完成点评，请先看下方解析。</p>";
+  if (a?.state === "insufficient")
+    return "<p>这段话里还没找到足够的判断依据。可以先对照解析，再试着讲一遍。</p>";
+  return (
+    (a?.quote ? "<blockquote>“" + e(a.quote) + "”</blockquote>" : "") +
+    "<p>" +
+    e(a?.feedback) +
+    "</p>"
+  );
+}
+function review(a) {
+  return (
+    shown(a) +
+    (a.ask
+      ? section("再想一步 · 可跳过", a.ask) +
+        (a.reply
+          ? section("补充讲解", a.reply) +
+            shown({ feedback: a.second, state: a.secondState })
+          : '<textarea id="talk" aria-label="补充讲解" maxlength="2000" placeholder="想清楚了，可以补一句"></textarea><div class="actions">' +
+            btn("record", mic + "录音") +
+            btn("reply", "提交补充", "primary") +
+            '</div><small id="status" role="status"></small>')
       : "")
   );
 }
-function analysisView(r) {
-  const a = r.analysis;
-  if (!a) return "";
-  if (a.state === "failed")
-    return (
-      "<p>已保存原话，分析暂未完成。</p>" +
-      btn("retry:" + r.id, "重试分析", "secondary")
-    );
-  if (a.state === "pending") return "<p>正在分析，稍后刷新即可。</p>";
+function monitor() {
+  clearTimeout(poll);
+  if (result.state !== "pending" && result.secondState !== "pending") return;
+  const id = D.id;
+  poll = setTimeout(async () => {
+    if (view !== "study" || D.id !== id || !result) return;
+    try {
+      const x = await api("result?id=" + encodeURIComponent(id));
+      if (view !== "study" || D.id !== id || !result) return;
+      result = x;
+      $("personal").innerHTML = review(x);
+    } catch {
+      if (view !== "study" || D.id !== id || !result) return;
+    }
+    monitor();
+  }, 2200);
+}
+function end() {
+  followFiles = [];
+  monitor();
+  const more = S.queue.some((q) => q.id !== Q.id);
   return (
-    '<div class="analysis"><small>AI 逐项核对 · 请结合原话判断</small>' +
-    a.items
-      .map(
-        (c) =>
-          '<section><b class="' +
-          (c.status === "讲错"
-            ? "mistake"
-            : c.status === "讲清"
-              ? "clear"
-              : "") +
-          '">' +
-          e(c.status) +
-          "</b>　" +
-          e(c.skill) +
-          "<p>" +
-          e(c.prompt) +
-          "</p>" +
-          (c.quote ? "<blockquote>“" + e(c.quote) + "”</blockquote>" : "") +
-          "<small>" +
-          e(c.why) +
-          "</small><details><summary>查看评价依据</summary>" +
-          e(c.standard) +
-          "</details></section>",
-      )
-      .join("") +
-    "<p>" +
-    e(a.summary) +
-    "</p></div>"
+    '<section id="end"><small>首次讲解 · ' +
+    (result.correct === null
+      ? "核对列式"
+      : result.correct
+        ? "选择正确"
+        : "选择有误或漏选") +
+    '</small><div id="personal" aria-live="polite">' +
+    review(result) +
+    '</div><details class="ref"><summary>我的讲解与讲解点</summary><p>' +
+    e(D.first) +
+    "</p>" +
+    Q.criteria.map((c) => "<p>" + e(c.prompt) + "</p>").join("") +
+    "</details>" +
+    reference({ ...Q, ...result }) +
+    btn("next", more ? "下一题 " + arrow : "回到今天", "primary wide") +
+    "</section>"
   );
 }
+function home() {
+  main.innerHTML =
+    '<div class="spread"><section><small>' +
+    dateline() +
+    "</small><h1>" +
+    (S.total
+      ? S.queue.length
+        ? "今日练习"
+        : "今天的安排已完成"
+      : "今天还没有安排") +
+    "</h1><p>" +
+    (S.total
+      ? "已完成 " + S.done + " / " + S.total + " 题"
+      : "想先练一题，可以从题库自由选择。") +
+    "</p>" +
+    S.queue.map(row).join("") +
+    (!S.queue.length ? btn("bank", "打开题库 " + arrow, "primary") : "") +
+    "</section><aside><figure>" +
+    cradle() +
+    '</figure><h3>一次讲清楚</h3><p>先看讲解点，再用自己的话串起来。说清楚你在研究谁、依据是什么、为什么能得出结论。卡住时，说说卡在哪一步就好。</p></aside></div><section class="log"><h2>练习记录</h2>' +
+    (S.history
+      .map((r, i) =>
+        btn(
+          "past:" + i,
+          "<span>" +
+            e(r.title) +
+            "</span><small>" +
+            dateLabel(cn(r.createdAt)) +
+            "　" +
+            (r.state === "pending"
+              ? "分析中"
+              : r.state === "ready"
+                ? "看反馈"
+                : "看解析") +
+            "</small>",
+          "logrow",
+        ),
+      )
+      .join("") || "<p>讲完一题后，可以回来查看反馈。</p>") +
+    "</section>";
+}
+const tag = (s) => '<span class="ink">' + e(s) + "</span>";
+function record(r, q) {
+  const a = r.analysis || {};
+  const play = (files) =>
+    (files || [])
+      .map(
+        (f) =>
+          '<audio controls preload="none" src="/api/play/' +
+          encodeURIComponent(f) +
+          '"></audio>',
+      )
+      .join("");
+  return (
+    "<small>" +
+    new Date(r.createdAt).toLocaleTimeString("zh-CN", {
+      timeZone: "Asia/Shanghai",
+    }) +
+    "　" +
+    e(r.confidence) +
+    "　" +
+    tag(
+      r.correct === false ? "错选或漏选" : r.correct ? "选择正确" : "看推导",
+    ) +
+    "</small>" +
+    section("他的选择", r.sel?.join("、") || r.text) +
+    section("讲解原文", r.first || r.transcript) +
+    play(r.files || [r.file].filter(Boolean)) +
+    (r.snapshot
+      ? "<h3>学生端点评</h3>" +
+        shown(a) +
+        section("可选追问", a.ask) +
+        (r.follow
+          ? section("补充原文", r.follow.first) +
+            play(r.follow.files) +
+            "<h3>补充点评</h3>" +
+            shown(r.follow.analysis)
+          : "")
+      : "<h3>旧版反馈</h3><p>当时提供对错和参考解析，未向学生展示逐项分析。</p>") +
+    (a.items
+      ? '<details class="ref"><summary>后台逐点评价</summary>' +
+        section("复盘提示", a.summary) +
+        a.items
+          .map((c) =>
+            section(
+              e(c.skill) + " · " + e(c.status),
+              (c.quote ? "“" + c.quote + "”\n" : "") + c.why,
+            ),
+          )
+          .join("") +
+        "</details>"
+      : "")
+  );
+}
+function coach() {
+  document.title = "知轨物理 · 阅题工作台";
+  nav.innerHTML =
+    btn("desk:past", "昨日作答", tab === "past" ? "active" : "") +
+    btn("desk:plan", "今日推题", tab === "plan" ? "active" : "");
+  const past = tab === "past",
+    date = (dates[tab] ??= move(S.today, past ? -1 : 0)),
+    l = S.lessons[date],
+    list = past
+      ? S.records.filter((r) => cn(r.createdAt) === date)
+      : l?.live?.items || l?.draft?.items || [];
+  const key = "desk." + tab + date;
+  let n = Math.min(list.length - 1, Number(localStorage.getItem(key)) || 0);
+  const item = list[n],
+    q = past
+      ? item?.snapshot || S.rows.find((x) => x.id === item?.questionId)
+      : item?.q;
+  const jump = (i) => {
+    if (i >= 0 && i < list.length) {
+      localStorage.setItem(key, i);
+      coach();
+      scrollTo(0, 0);
+    }
+  };
+  coach.jump = (i) => jump(n + i);
+  coach.goto = jump;
+  let html =
+    '<div class="toolbar">' +
+    btn("day:-1", "‹ 前一天") +
+    '<input type="date" aria-label="日期" id="date" value="' +
+    date +
+    '">' +
+    btn("day:1", "后一天 ›") +
+    tag(
+      (past
+        ? "作答"
+        : l?.live
+          ? "已发布"
+          : l?.draft
+            ? "待审阅 · 学生不可见"
+            : "未安排") +
+        "　" +
+        list.length +
+        " 题",
+    ) +
+    btn("refresh", "刷新") +
+    "</div>";
+  if (q) {
+    const original = S.records.find((r) => r.id === item.source && item.source);
+    const completed =
+      !past &&
+      S.records.find(
+        (r) =>
+          r.lesson === l.live?.version && r.lesson && r.questionId === q.id,
+      );
+    html +=
+      '<div class="sheets"><article><small>' +
+      pad(n + 1) +
+      "　/　" +
+      e(q.topic) +
+      "　" +
+      type({ ...q, multi: Array.isArray(q.answer) }) +
+      "</small><h2>" +
+      e(q.prompt) +
+      "</h2>" +
+      diagram(q.id) +
+      q.options
+        .map(
+          (o, i) =>
+            '<div class="option">' + tag("ABCD"[i]) + " " + e(o) + "</div>",
+        )
+        .join("") +
+      "<h3>讲解点" +
+      (past && !item.snapshot ? " · 按现有题库还原" : "") +
+      "</h3><ol>" +
+      q.criteria.map((c) => "<li>" + e(c.prompt) + "</li>").join("") +
+      "</ol>" +
+      reference(q) +
+      "</article><aside>" +
+      (past
+        ? record(item, q)
+        : "<small>" +
+          e(item.mode) +
+          "</small><h2>" +
+          e(q.title) +
+          "</h2>" +
+          section("为什么选这题", item.why) +
+          (original
+            ? btn(
+                "source:" + S.records.indexOf(original),
+                "查看原作答 ↗",
+                "ink",
+              )
+            : "") +
+          section("希望听到什么", item.goal) +
+          section("留意", item.watch) +
+          section("后续安排", item.next) +
+          '<details class="ref"><summary>评价依据</summary>' +
+          q.criteria.map((c) => section(e(c.skill), c.standard)).join("") +
+          "</details>" +
+          (completed ? record(completed, q) : "")) +
+      '</aside></div><div class="flip">' +
+      btn("flip:-1", "← 上一题") +
+      list
+        .map((_, i) => btn("goto:" + i, pad(i + 1), i === n ? "here" : ""))
+        .join("") +
+      btn("flip:1", "下一题 →") +
+      "</div>";
+  } else
+    html +=
+      '<div class="blank">' +
+      (past ? "这天没有作答" : "这天还没有安排题目") +
+      "</div>";
+  main.innerHTML = html;
+  $("date").onchange = (ev) => {
+    if (ev.target.value) {
+      dates[tab] = ev.target.value;
+      coach();
+    }
+  };
+}
+document.addEventListener("keydown", (ev) => {
+  if (
+    view === "coach" &&
+    !ev.target.closest("input,audio") &&
+    ["ArrowLeft", "ArrowRight"].includes(ev.key)
+  ) {
+    ev.preventDefault();
+    coach.jump(ev.key === "ArrowLeft" ? -1 : 1);
+  }
+});
+function saveInput() {
+  if (view === "study" && D && !result && $("talk")) {
+    D.first = $("talk").value;
+    sessionStorage.setItem("draft." + Q.id, JSON.stringify(D));
+  }
+}
+addEventListener("pagehide", saveInput);
+window.onpopstate = async (ev) => {
+  if (!S || S.coach || !$("logout") || $("logout").hidden) return;
+  if (busy || rec?.state === "recording") {
+    history.pushState({ page: view }, "");
+    notice("请先完成当前操作");
+    return;
+  }
+  saveInput();
+  if (view === "study") return act("back");
+  start(["progress", "bank"].includes(ev.state?.page) ? ev.state.page : "home");
+};
 
 function login() {
   document.body.dataset.page = "login";
@@ -181,11 +442,16 @@ function login() {
   main.innerHTML =
     '<div class="gate"><figure>' +
     cradle() +
-    '</figure><div class="join"><h1>物理练习册</h1><p>用学生或教练设备码进入</p><label for="key">设备码</label><div class="field"><input type="password" id="key" placeholder="粘贴设备码" autocomplete="current-password" spellcheck="false">' +
+    '</figure><div class="join"><h1>物理练习册</h1><p>首次使用请输入设备码</p><label for="key">设备码</label><div class="field"><input type="password" id="key" placeholder="粘贴设备码" autocomplete="current-password" spellcheck="false">' +
     btn("visible", "显示") +
     '</div><small id="error" role="alert"></small>' +
     btn("login", "进入" + arrow, "primary wide") +
     "<small>本设备可记住 180 天</small></div></div>";
+  if (deskLink) {
+    document.querySelector(".join h1").textContent = "阅题工作台";
+    document.querySelector(".join p").textContent =
+      "请使用教练设备码，浏览器会记住这台电脑。";
+  }
   $("key").onkeydown = (x) => {
     if (x.key === "Enter") document.querySelector("[data-a=login]").click();
   };
@@ -193,13 +459,16 @@ function login() {
 async function start(page) {
   try {
     S = await api("state");
+    if (deskLink && !S.coach) return login();
   } catch (x) {
-    login();
-    if (x.message !== "需要设备码") $("error").textContent = x.message;
+    if (x.message === "需要设备码") login();
+    else if (S) notice("网络不稳，请稍后重试");
+    else main.innerHTML = btn("refresh", "暂时没连上，点此重试");
     return;
   }
   $("logout").hidden = false;
-  show(page || (S.coach ? "coach" : "home"));
+  show(S.coach ? "coach" : page || "home");
+  history.replaceState({ page: view }, "");
 }
 function show(page) {
   view = page;
@@ -260,72 +529,6 @@ function row(q, i) {
     "row",
   );
 }
-function home() {
-  let d = S.coach ? null : S.draft,
-    queue = S.queue.slice();
-  if (d) {
-    let x = S.rows.find((q) => q.id === d.questionId);
-    queue = [
-      { ...x, reason: "继续上次讲解" },
-      ...queue.filter((q) => q.id !== x.id),
-    ].slice(0, Math.max(1, 3 - S.done));
-  }
-  let q = queue[0],
-    done = S.rows.filter((q) => q.last === S.today);
-  let next = S.rows
-    .filter((q) => q.due > S.today)
-    .map((q) => q.due)
-    .sort()[0];
-  main.innerHTML =
-    '<div class="spread hero"><div class="cover"><div class="meta">' +
-    dateline() +
-    "</div><h1>" +
-    (S.coach ? "今日安排" : q ? "今日练习" : "今天练完了") +
-    "</h1>" +
-    cradle() +
-    '</div><section class="contents"><div class="rule"><b>' +
-    (q ? "练习目录" : "今日记录") +
-    "</b><span>已完成　<strong>" +
-    S.done +
-    "</strong> / " +
-    Math.max(3, S.done) +
-    '</span></div><div class="ticks">' +
-    [0, 1, 2]
-      .map((i) => '<s class="' + (i < S.done ? "done" : "") + '"></s>')
-      .join("") +
-    "</div>" +
-    (q
-      ? queue.map((x, i) => row(x, i + S.done)).join("")
-      : done
-          .map(
-            (x) => "<p>✓　" + e(x.title) + "<small>" + when(x) + "</small></p>",
-          )
-          .join("")) +
-    (q
-      ? btn(
-          "q:" + q.id,
-          (S.coach
-            ? "预览题目"
-            : d
-              ? "继续讲解"
-              : S.done
-                ? "接着练"
-                : "开始练习") + arrow,
-          "light primary wide",
-        )
-      : S.extra
-        ? btn("q:" + S.extra.id, "再练一题" + arrow, "light primary wide")
-        : btn("bank", "浏览题库" + arrow, "primary wide")) +
-    '<small class="caption">' +
-    (S.focus
-      ? "当前重点　" + e(S.focus)
-      : q
-        ? "到期 " + S.due + " 题　·　按作答情况调整顺序"
-        : next
-          ? "下次复习　" + dateLabel(next)
-          : "") +
-    "</small></section></div>";
-}
 function progress() {
   let dates = [
     ...new Set(
@@ -335,7 +538,7 @@ function progress() {
     ),
   ].sort();
   main.innerHTML =
-    '<div class="pageHead"><h1>复习日历</h1><span>' +
+    '<div class="pageHead"><h1>复习参考</h1><span>' +
     dateline() +
     "</span></div>" +
     '<div class="columns"><div>' +
@@ -422,8 +625,11 @@ function stats() {
     .join("");
 }
 
-function openQ(id) {
-  Q = S.rows.find((q) => q.id === id);
+function openQ(id, old) {
+  history.pushState({ page: "study" }, "");
+  Q = old
+    ? { ...old.q, multi: Array.isArray(old.q.answer) }
+    : S.rows.find((q) => q.id === id);
   D = (!S.coach &&
     S.draft?.questionId === id && {
       ...S.draft,
@@ -437,7 +643,9 @@ function openQ(id) {
     chat: [],
     files: [],
   };
-  result = D.revealed ? D : null;
+  result = old || null;
+  if (old) D = { id: old.id, sel: old.sel, first: old.first, files: [] };
+  else D = JSON.parse(sessionStorage.getItem("draft." + id)) || D;
   openQ.returnState = {
     y: scrollY,
     query: $("search")?.value,
@@ -499,7 +707,7 @@ function draw() {
     choices +
     "</article>";
   const prompts =
-    '<section class="guide"><div><b>讲解点</b><small>按自己的顺序，一次讲完</small></div><ol>' +
+    '<section class="guide"><div><b>讲解点</b><small>说出依据，再讲因果，一次讲完</small></div><ol>' +
     Q.criteria
       .map(
         (c) =>
@@ -518,24 +726,7 @@ function draw() {
       e(Q.explanation) +
       "</p>"
     : result
-      ? '<section id="end"><small>讲解已收好，分析会在后台完成</small><h2>' +
-        (result.correct === null
-          ? "对照你的列式"
-          : result.correct
-            ? "选对了"
-            : "再看这个条件") +
-        "</h2><b>" +
-        e(result.answer.join("、")) +
-        "</b><p>" +
-        e(result.explanation) +
-        "</p>" +
-        btn(
-          "next",
-          S.done >= 2 ? "查看今日记录" : "下一题" + arrow,
-          "primary wide",
-        ) +
-        btn("home", "回到今天", "wide") +
-        "</section>"
+      ? end()
       : prompts +
         '<div class="feel"><b>有把握吗？</b>' +
         ["确定", "没把握"]
@@ -567,9 +758,11 @@ function draw() {
     "<span>" +
     (preview
       ? "预览 · 不计成绩"
-      : Q.last === S.today
-        ? "同日加练 · 不影响复习日期"
-        : "今天已完成 " + S.done + " 题") +
+      : !S.queue.some((x) => x.id === Q.id)
+        ? "自主练习"
+        : Q.last === S.today
+          ? "同日加练 · 不影响复习日期"
+          : "今日安排已完成 " + S.done + " 题") +
     '</span></div><div class="columns exercise">' +
     questions +
     "<aside>" +
@@ -614,7 +807,9 @@ function audio() {
           $("talk").value += text;
           $("status").textContent = "核对文字后发送";
           try {
-            D.files.push((await api("audio", blob)).file);
+            (result ? followFiles : D.files).push(
+              (await api("audio", blob)).file,
+            );
           } catch {
             $("status").textContent = "录音未留档，可发送文字";
           }
@@ -674,18 +869,39 @@ async function act(a) {
       key.type === "text" ? "隐藏" : "显示";
     return;
   }
-  if (k === "outline") {
-    let text =
-      "这周你觉得哪次讲得最清楚？\n" +
-      agenda +
-      "\n最后一起选一个下次要验证的变化。";
-    try {
-      await navigator.clipboard.writeText(text);
-      $("copyState").textContent = "已复制，可直接用来讨论";
-    } catch {
-      $("copyState").textContent = text;
-    }
-    return;
+
+  if (k === "refresh") return start();
+  if (k === "desk") {
+    tab = v;
+    delete dates[tab];
+    return start();
+  }
+  if (k === "flip") return coach.jump(+v);
+  if (k === "goto") return coach.goto(+v);
+  if (k === "day") {
+    dates[tab] = move(dates[tab], +v);
+    return coach();
+  }
+  if (k === "source") {
+    tab = "past";
+    let r = S.records[v];
+    dates.past = cn(r.createdAt);
+    localStorage.setItem(
+      "desk.past" + dates.past,
+      S.records.filter((x) => cn(x.createdAt) === dates.past).indexOf(r),
+    );
+    return coach();
+  }
+  if (k === "past") {
+    const r = await api("result?id=" + encodeURIComponent(S.history[v].id));
+    return openQ(r.q.id, r);
+  }
+  if (k === "reply") {
+    const first = $("talk").value.trim();
+    if (!first) return notice("先说说你的想法");
+    result = await api("result", { id: D.id, first, files: followFiles });
+    $("personal").innerHTML = review(result);
+    return monitor();
   }
   if (k === "login") {
     try {
@@ -699,10 +915,17 @@ async function act(a) {
   }
   if (k === "logout") {
     await api("logout", {});
+    sessionStorage.clear();
     location.reload();
     return;
   }
   if (["home", "progress", "bank", "coach"].includes(k)) {
+    saveInput();
+    if (view === "home" && k !== "home") history.pushState({ page: k }, "");
+    if (k === "home" && ["progress", "bank"].includes(view)) {
+      history.back();
+      return;
+    }
     return start(k);
   }
   if (k === "q") return openQ(v);
@@ -740,6 +963,7 @@ async function act(a) {
     const first = $("talk").value.trim();
     if (!first) throw Error("请先讲一句判断依据，或者说说哪里卡住了");
     $("talk").readOnly = true;
+    D.first = first;
     result = await api("submit", { ...D, first });
     if (result.test) {
       result = null;
@@ -747,32 +971,14 @@ async function act(a) {
         "这段像在试麦，未记入练习。可以重新录音或直接打字。";
       return;
     }
+    sessionStorage.removeItem("draft." + Q.id);
     draw();
     return;
   }
   if (k === "next") {
-    let finished = S.done >= 2;
     await start("home");
-    if (!finished && S.queue[0]) openQ(S.queue[0].id);
+    if (view === "home" && S.queue[0]) openQ(S.queue[0].id);
     return;
-  }
-  if (k === "retry") {
-    await api("retry", { id: v });
-    notice("已重新安排分析");
-    return;
-  }
-  if (k === "verify") {
-    if ($("note")?.value.trim() || $("focus").value !== (S.focus || ""))
-      throw Error("请先保存刚才编辑的复盘与重点");
-    await api("verify", { id: v });
-    return start("coach");
-  }
-  if (k === "note") {
-    if (!$("note").value.trim() && $("focus").value === (S.focus || ""))
-      throw Error("写一句复盘，或调整练习重点");
-    await api("note", { text: $("note").value, focus: $("focus").value });
-    notice("复盘已保存");
-    return start("coach");
   }
 }
 document.addEventListener("keydown", (ev) => {
@@ -791,14 +997,12 @@ document.addEventListener("click", async (ev) => {
     notice("先停止录音，再继续操作");
     return;
   }
-  if (
-    ["home", "progress", "bank", "coach", "logout", "back"].includes(a) &&
-    ($("talk")?.value.trim() ||
-      $("note")?.value.trim() ||
-      ($("focus") && $("focus").value !== (S.focus || ""))) &&
-    !confirm("离开会丢失还没发送的内容，继续吗？")
-  )
+  if (a === "back") {
+    saveInput();
+    history.back();
     return;
+  }
+  if (a === "logout" && !confirm("退出后需重新输入设备码，确认退出？")) return;
   busy = true;
   b.disabled = true;
   try {
@@ -812,271 +1016,6 @@ document.addEventListener("click", async (ev) => {
   }
 });
 start();
-var agenda;
-function coach() {
-  const all = S.records.slice().reverse(),
-    recent = all.filter(
-      (r) =>
-        r.kind === "复盘" &&
-        Date.parse(S.today) -
-          Date.parse(
-            new Date(+new Date(r.createdAt) + 28800000)
-              .toISOString()
-              .slice(0, 10),
-          ) <
-          604800000,
-    );
-  let q = (r) => S.rows.find((x) => x.id === r.questionId);
-  let risk = (r) =>
-    r.verified == null && issue(r)?.status === "讲错"
-      ? 5
-      : r.verified === true
-        ? 0
-        : r.verified === false
-          ? 4
-          : r.correct === false && r.confidence === "确定"
-            ? 3
-            : r.grade !== "独立"
-              ? 2
-              : 1;
-  let picks = recent
-    .slice()
-    .sort((a, b) => risk(b) - risk(a))
-    .filter((r, i, l) => l.findIndex((x) => q(x)?.topic === q(r)?.topic) === i)
-    .slice(0, 3);
-  agenda = picks.length
-    ? picks
-        .map(
-          (r, i) =>
-            i +
-            1 +
-            "．" +
-            (q(r)?.topic || "物理") +
-            " · " +
-            (q(r)?.title || r.questionId) +
-            "\n" +
-            (issue(r)?.prompt || q(r)?.ask || "当时是怎么判断的？"),
-        )
-        .join("\n")
-    : "小车匀速转过半圈后，速度和动能各有什么变化？";
-  function metric(label, list, hint) {
-    return (
-      "<details><summary>" +
-      label +
-      "　<b>" +
-      (list.length
-        ? list.filter((x) => x.passed).length +
-          " / " +
-          list.length +
-          " 次独立完成"
-        : "暂无样本") +
-      "</b></summary><p>" +
-      hint +
-      "</p>" +
-      list.map((x) => entry(all.find((r) => r.id === x.id))).join("") +
-      "</details>"
-    );
-  }
-  function entry(r) {
-    let x = q(r),
-      label =
-        r.verified === false
-          ? "人工标记再练"
-          : r.verified === true
-            ? "人工通过"
-            : r.correct === null
-              ? r.verified
-                ? "人工通过"
-                : "核对列式"
-              : r.correct
-                ? r.grade === "独立"
-                  ? "独立讲清"
-                  : "答对待确认"
-                : r.confidence === "确定"
-                  ? "确定却答错"
-                  : "答错";
-    return (
-      '<details class="record"><summary><small>' +
-      new Date(r.createdAt).toLocaleDateString("zh-CN", {
-        timeZone: "Asia/Shanghai",
-      }) +
-      " · " +
-      e(x?.topic) +
-      " · " +
-      label +
-      (r.verified == null && r.analysis
-        ? " · " +
-          e(
-            {
-              pending: "分析中",
-              failed: "分析待重试",
-              insufficient: "证据不足",
-            }[r.analysis.state] ||
-              (issue(r) ? issue(r).skill + " · " + issue(r).status : "已核对"),
-          )
-        : "") +
-      "</small><b>" +
-      e(x?.title || r.questionId) +
-      "</b>" +
-      (r.first
-        ? "<span>“" +
-          e(r.first.slice(0, 72)) +
-          (r.first.length > 72 ? "…" : "") +
-          "”</span>"
-        : "") +
-      "</summary>" +
-      analysisView(r) +
-      (r.analysis ? "<p>首次原话　" + e(r.first) + "</p>" : "") +
-      "<p>" +
-      e(x?.prompt) +
-      diagram(x?.id) +
-      (x?.options?.length
-        ? "<br>" +
-          x.options
-            .map((o, i) => String.fromCharCode(65 + i) + "　" + e(o))
-            .join("<br>")
-        : "") +
-      "</p>选择或列式　" +
-      e(r.text) +
-      (x?.answer
-        ? "<p>参考答案　" + e([x.answer].flat().join("、")) + "</p>"
-        : "") +
-      (r.chat || [])
-        .map(
-          (c) =>
-            '<p class="' +
-            e(c.role) +
-            '"><small>' +
-            (c.role === "user" ? "学生" : "陪练") +
-            "</small>" +
-            e(c.content) +
-            "</p>",
-        )
-        .join("") +
-      (r.files || (r.file ? [r.file] : []))
-        .map(
-          (f) =>
-            '<audio controls preload="none" src="/api/play/' +
-            encodeURIComponent(f) +
-            '"></audio>',
-        )
-        .join("") +
-      (r.correct !== false && r.kind === "复盘"
-        ? btn(
-            "verify:" + r.id,
-            typeof r.verified === "boolean"
-              ? "撤销人工复核"
-              : r.grade === "独立"
-                ? "还没讲清 · 标为再练"
-                : "确认独立完成",
-            "primary wide",
-          )
-        : "") +
-      "<p>可以问他　" +
-      e(issue(r)?.prompt || x?.ask) +
-      "</p></details>"
-    );
-  }
-  const previous = (S.notes || [])[0];
-  const due = S.rows.filter((x) => x.weak).length;
-  main.innerHTML =
-    '<div class="pageHead hero"><h1>每周复盘</h1><span>' +
-    dateLabel(
-      new Date(Date.parse(S.today) - 6 * 86400000).toISOString().slice(0, 10),
-    ) +
-    " — " +
-    dateLabel(S.today) +
-    "</span></div>" +
-    subjectReport(recent) +
-    '<div class="columns review"><div><div class="rule"><h2>这次聊什么</h2><span>近七天完成 ' +
-    recent.length +
-    " 次</span></div>" +
-    (picks.length
-      ? picks.map(entry).join("")
-      : '<article class="paper"><small>纸卷　/　第 11、14 题</small><h3>小车匀速转过半圈后，<mark>速度和动能</mark>各发生了什么变化？</h3>' +
-        diagram("circle") +
-        "<p>他判断匀速圆周运动的动能不变，却又选了“速度改变，动能一定改变”。先听他怎么解释。</p><small>近七天还没有完整讲解，以上来自纸卷。</small></article>") +
-    btn("outline", "复制讨论提纲" + arrow, "secondary") +
-    '<small id="copyState"></small>' +
-    '<h2 class="after">隔天还会吗？</h2>' +
-    metric(
-      "原题到期再做",
-      S.evidence.repeat,
-      "同题当天只统计第一次，提前做对不计。",
-    ) +
-    metric(
-      "换一道同主题新题",
-      S.evidence.transfer,
-      "隔天以后，第一次做同主题的新题。结合题目难度和讲解判断。",
-    ) +
-    "<small>依据近七天作答、把握程度和讲解证据统计，人工复核优先。</small></div>" +
-    "<aside><h2>下次练什么</h2>" +
-    (previous
-      ? '<p class="last"><small>上次复盘　' +
-        e(previous.date) +
-        "</small>" +
-        e(previous.text || previous.focus || "自动推荐") +
-        "</p>"
-      : "") +
-    '<label for="focus">练习重点</label><select id="focus"><option value="">根据作答自动推荐</option>' +
-    S.topics
-      .map(
-        (t) =>
-          '<option value="' +
-          e(t.name) +
-          '" ' +
-          (S.focus === t.name ? "selected" : "") +
-          ">" +
-          subjectName(t.subject) +
-          " · " +
-          t.name +
-          "</option>",
-      )
-      .join("") +
-    '</select><label for="note">复盘笔记　<small>仅自己可见</small></label><textarea id="note" placeholder="今天卡在哪一步？下次怎么验证？"></textarea>' +
-    btn("note", "保存复盘", "primary wide") +
-    "</aside></div>" +
-    '<details class="archive"><summary>各主题掌握情况<small>' +
-    due +
-    " 题待巩固</small></summary>" +
-    S.topics
-      .map(
-        (t) =>
-          '<div class="rule"><b>' +
-          "" +
-          "　" +
-          t.name +
-          "</b><small>待巩固 " +
-          t.weak +
-          "　间隔通过 " +
-          t.stable +
-          "</small></div>",
-      )
-      .join("") +
-    "<p>间隔通过指至少两次按期独立答对。计算题需要人工核对。</p></details>" +
-    "<details><summary>历次笔记<small>" +
-    (S.notes || []).length +
-    " 条</small></summary>" +
-    (S.notes || [])
-      .map(
-        (n) =>
-          "<p><small>" +
-          e(n.date) +
-          "　" +
-          e(n.focus || "自动推荐") +
-          "</small>" +
-          e(n.text) +
-          "</p>",
-      )
-      .join("") +
-    "</details>" +
-    "<details><summary>作答记录<small>" +
-    all.length +
-    " 条</small></summary>" +
-    all.map(entry).join("") +
-    '<a href="/api/export" download="知轨学习档案.json">导出学习档案 ↓</a></details>';
-}
-
 function diagram(id) {
   const blue = "#2447c4",
     red = "#cf431d";
