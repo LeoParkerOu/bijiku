@@ -39,6 +39,21 @@ async function run() {
   assert.equal(a.items[1].status, "讲错");
   a = await assess(q, "方向反了，速率没变", async () => JSON.stringify(sample));
   assert.equal(a.items[1].status, "未提及");
+  const checkReply = await assess(
+    q,
+    example,
+    async () =>
+      JSON.stringify({
+        status: "讲清",
+        quote: "并没说过这句话",
+        feedback: "都对了",
+        solution: "动能正比于速率平方。",
+      }),
+    { first: example, analysis: { ask: "速率减半呢？" } },
+    true,
+  );
+  assert.equal(checkReply.status, "未回应");
+  assert(!checkReply.feedback.includes("都对了"));
   const tmp = fs.mkdtempSync(
     require("path").join(require("os").tmpdir(), "physics-"),
   );
@@ -159,7 +174,12 @@ async function run() {
     await click("send");
     await p.waitForSelector("#personal textarea");
     assert((await p.innerText("#personal")).includes(sample.feedback));
-    sample.feedback = "已经分清方向和速率";
+    Object.assign(sample, {
+      status: "部分",
+      quote: "速率没变",
+      feedback: "已经分清方向和速率",
+      solution: "动能与速率的平方成正比。",
+    });
     await p.fill("#talk", example);
     await click("reply");
     await p.waitForSelector('#personal:has-text("已经分清")');
