@@ -30,30 +30,10 @@ const body = (r) =>
     r.on("end", () => ok(Buffer.concat(a)));
     r.on("error", no);
   });
-async function deepseek(payload) {
-  if (!process.env.DEEPSEEK_API_KEY) throw new Error("未配置 DEEPSEEK_API_KEY");
-  const r = await fetch("https://api.deepseek.com/chat/completions", {
-    signal: AbortSignal.timeout(35000),
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + process.env.DEEPSEEK_API_KEY,
-    },
-    body: JSON.stringify({
-      model: process.env.DEEPSEEK_MODEL || "deepseek-chat",
-      temperature: 0.2,
-      max_tokens: 1200,
-      ...payload,
-    }),
-  });
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.error?.message || `DeepSeek API ${r.status}`);
-  return j.choices?.[0]?.message?.content || "";
-}
-
 const { plan, day } = require("./plan");
 const { daily, feedback } = require("./lesson");
-const enqueue = require("./analysis").startWorker(read, write, plan, deepseek);
+const tutor = require("./tutor"),
+  enqueue = tutor.start(read, write, plan);
 const access = JSON.parse(fs.readFileSync(path.join(data, "access.json")));
 const hash = (x) => crypto.createHash("sha256").update(x).digest("hex");
 const server = http.createServer(async (req, res) => {
@@ -103,6 +83,7 @@ const server = http.createServer(async (req, res) => {
             "; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=15552000",
         );
         const clean = ({
+          review,
           answer,
           criteria,
           id,
@@ -117,6 +98,7 @@ const server = http.createServer(async (req, res) => {
           level,
           weak,
         }) => ({
+          review,
           criteria: criteria.map(({ prompt, skill }) => ({ prompt, skill })),
           id,
           title,
@@ -169,17 +151,22 @@ const server = http.createServer(async (req, res) => {
                       r.first &&
                       r.id),
                 )
-                .slice(-60)
-                .reverse()
+                .sort(
+                  (a, b) =>
+                    Date.parse(b.turns?.at(-1)?.createdAt || b.createdAt) -
+                    Date.parse(a.turns?.at(-1)?.createdAt || a.createdAt),
+                )
                 .map((r) => ({
                   id: r.id,
                   title:
                     r.snapshot?.title ||
                     p.rows.find((x) => x.id === r.questionId).title,
-                  createdAt: r.createdAt,
-                  state: r.snapshot
-                    ? r.follow?.analysis.state || r.analysis.state
-                    : "legacy",
+                  createdAt: r.turns?.at(-1)?.createdAt || r.createdAt,
+                  state:
+                    r.turns?.at(-1)?.state ||
+                    (r.snapshot
+                      ? r.follow?.analysis.state || r.analysis.state
+                      : "legacy"),
                 })),
         });
       }
@@ -192,59 +179,73 @@ const server = http.createServer(async (req, res) => {
             (x) =>
               x.id === p.id &&
               (x.snapshot ||
-                (!post &&
-                  x.analysis?.items &&
-                  x.first &&
-                  Array.isArray(x.sel))),
+                (x.analysis?.items && x.first && Array.isArray(x.sel))),
           );
         if (!r) return json({}, 404);
         if (!r.snapshot) {
           const q = plan(s.questions, []).rows.find(
-            (x) => x.id === r.questionId,
+            (q) => q.id === r.questionId,
           );
           if (!q) return json({}, 404);
-          return json({
-            id: r.id,
-            state: "legacy",
-            first: r.first,
-            sel: r.sel,
-            correct: r.correct,
-            q: {
-              ...q,
-              criteria: r.analysis.items.map(({ skill, prompt, standard }) => ({
-                skill,
-                prompt,
-                standard,
-              })),
-            },
-            answer: [q.answer].flat(),
-            explanation: q.explanation,
-          });
-        }
-        if (post) {
-          if (
-            !r.analysis?.ask ||
-            r.follow ||
-            typeof p.first !== "string" ||
-            !p.first.trim() ||
-            p.first.length > 2000 ||
-            !Array.isArray(p.files) ||
-            p.files.some(
-              (f) => typeof f !== "string" || !/^\d+-[0-9a-f-]+\.webm$/.test(f),
-            )
-          )
-            return json({}, 400);
-          r.follow = {
-            first: p.first.trim(),
-            files: p.files,
-            createdAt: new Date().toISOString(),
-            analysis: { state: "pending" },
+          r.snapshot = {
+            ...q,
+            criteria: r.analysis.items.map(({ skill, prompt, standard }) => ({
+              skill,
+              prompt,
+              standard,
+            })),
           };
+          r.legacyOnly = true;
+        }
+        const turns = (r.turns ??= []),
+          last = turns.at(-1);
+        if (post) {
+          if (p.retry) {
+            if (last?.state === "failed") last.state = "pending";
+            else if (!last && r.analysis?.state === "failed")
+              r.analysis = { state: "pending" };
+            else return json({}, 409);
+          } else if (!turns.some((t) => t.id === p.turnId)) {
+            if (last?.state === "pending" || r.analysis?.state === "pending")
+              return json({}, 409);
+            if (
+              typeof p.turnId !== "string" ||
+              !/^[a-f0-9-]{36}$/.test(p.turnId) ||
+              typeof p.first !== "string" ||
+              !p.first.trim() ||
+              p.first.length > 4000 ||
+              !Array.isArray(p.files) ||
+              p.files.length > 30 ||
+              p.files.some(
+                (f) =>
+                  typeof f !== "string" || !/^\d+-[0-9a-f-]+\.webm$/.test(f),
+              )
+            )
+              return json({}, 400);
+            r.teaching ??= tutor.teaching(r.snapshot, r.lesson);
+            turns.push({
+              text: p.first.trim(),
+              id: p.turnId,
+              files: p.files,
+              state: "pending",
+              createdAt: new Date().toISOString(),
+            });
+          }
           write(s);
           enqueue();
         }
         return json({
           ...feedback(r),
+          legacyOnly: r.legacyOnly,
+          turns: turns.map(({ text, id, state, answer, createdAt }) => ({
+            text,
+            id,
+            state,
+            answer,
+            createdAt,
+          })),
+          partial: tutor.liveText.get(r.id),
+
           q: r.snapshot,
           first: r.first,
           sel: r.sel,
@@ -289,6 +290,7 @@ const server = http.createServer(async (req, res) => {
         if (
           !read().records.some(
             (r) =>
+              r.turns?.some((t) => t.files?.includes(file)) ||
               r.follow?.files?.includes(file) ||
               r.files?.includes(file) ||
               r.file === file,
@@ -332,7 +334,7 @@ const server = http.createServer(async (req, res) => {
           !Array.isArray(p.sel) ||
           new Set(p.sel).size !== p.sel.length ||
           p.sel.some((x) => !q.options.includes(x)) ||
-          (q.options.length && !p.sel.length) ||
+          (q.options.length && !p.sel.length && p.stuck !== true) ||
           (!Array.isArray(q.answer) && p.sel.length > 1) ||
           !["确定", "没把握"].includes(p.confidence) ||
           typeof p.first !== "string" ||
@@ -350,12 +352,15 @@ const server = http.createServer(async (req, res) => {
           )
         )
           return json({ test: true });
-        const correct = q.options.length
-          ? ans.length === p.sel.length && ans.every((x) => p.sel.includes(x))
-          : null;
+        const correct =
+          q.options.length && p.sel.length
+            ? ans.length === p.sel.length && ans.every((x) => p.sel.includes(x))
+            : null;
         const r = {
           id: p.id,
           snapshot: q,
+          teaching: tutor.teaching(q, assigned ? d.version : null),
+          assignedDay: assigned ? d.today : undefined,
           lesson: assigned ? d.version : undefined,
           questionId: q.id,
           topic: q.topic,

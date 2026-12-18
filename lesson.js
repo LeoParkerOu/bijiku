@@ -34,6 +34,10 @@ function daily(s) {
             r.lesson === live.version,
         ),
     );
+  for (const q of p.queue) {
+    const row = p.rows.find((x) => x.id === q.id);
+    Object.assign(row, { reason: q.reason, review: q.review });
+  }
   p.total = live?.items.length || 0;
   p.version = live?.version;
   p.done = p.total - p.queue.length;
@@ -55,7 +59,7 @@ function feedback(r) {
     secondState: b?.state,
   };
 }
-module.exports = { daily, feedback };
+module.exports = { load, daily, feedback };
 if (require.main === module) {
   const [action, arg, expected] = process.argv.slice(2);
   const lock = fs.openSync(file + ".lock", "wx", 0o600);
@@ -71,7 +75,11 @@ if (require.main === module) {
       assert(
         /^\d{4}-\d\d-\d\d$/.test(date) && day(date) === date && date >= day(),
       );
-      assert(input.items.length > 0);
+      assert(
+        input.items.length > 0 &&
+          (input.items.length <= 6 || input.allowExtra === true),
+        "常规训练为六题以内",
+      );
       const seen = new Set(),
         rows = daily(s).rows;
       const items = input.items.map((x) => {
@@ -120,14 +128,40 @@ if (require.main === module) {
             (r) => r.questionId === x.from && day(r.createdAt) === x.on,
           );
         if (x.from) assert(source);
+        if (x.review) {
+          assert(
+            source &&
+              typeof x.review === "string" &&
+              x.review.trim() &&
+              x.review.length <= 350 &&
+              !/家长|哥哥|教练|复盘|监控|弟弟/.test(x.review),
+          );
+        }
+        if (x.teaching) {
+          assert(
+            Array.isArray(x.teaching.candidates) &&
+              x.teaching.candidates.every((a) =>
+                [a.when, a.question, a.answer].every(
+                  (v) => typeof v === "string" && v.trim(),
+                ),
+              ),
+          );
+        }
         return {
-          mode: x.mode,
+          teaching: x.teaching,
+          mode: x.review ? "回头看" : x.mode,
           why: x.why,
           goal: x.goal,
           watch: x.watch,
           next: x.next,
           source: source?.id,
-          q: { stage: 0, ...q, subject: "physics", oral: x.oral },
+          q: {
+            stage: 0,
+            ...q,
+            subject: "physics",
+            oral: x.oral,
+            review: x.review,
+          },
         };
       });
       version = require("crypto")

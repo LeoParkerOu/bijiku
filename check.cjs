@@ -54,6 +54,47 @@ async function run() {
   );
   assert.equal(checkReply.status, "未回应");
   assert(!checkReply.feedback.includes("都对了"));
+  const { run: dsh } = await import("./runtime/run.mjs");
+  let streams = 0;
+  const result = await dsh({
+    system: "class",
+    input: { test: "one" },
+    sessionId: crypto.randomUUID(),
+    names: ["guide"],
+    transport: async ({ messages, tools }) => {
+      if (!streams++) {
+        assert.deepEqual(
+          tools.map((t) => t.function.name),
+          ["consult"],
+        );
+        return {
+          call: {
+            id: "call_test",
+            function: { name: "consult", arguments: '{"name":"energy"}' },
+          },
+        };
+      }
+      assert(messages.at(-1).content.includes("能量"));
+      return { text: "ok" };
+    },
+  });
+  assert.equal(result.answer, "ok");
+  assert.deepEqual(result.used, ["guide", "energy"]);
+  const { call } = require("./tutor");
+  const mock = {
+    id: "cart-case",
+    sel: [],
+    snapshot: q,
+    first: "先看看速度",
+    analysis: { ask: "速度大小会改变吗？" },
+  };
+  const fake = async ({ messages }) => {
+    const body = JSON.parse(messages.at(-1).content);
+    assert(!body.指令.includes("飞船"));
+    assert.equal(body.本题历史.at(-1)[1], mock.analysis.ask);
+    return { text: "判断正确。" };
+  };
+  await call(mock, { text: "不会。" }, fake);
   const tmp = fs.mkdtempSync(
     require("path").join(require("os").tmpdir(), "physics-"),
   );
@@ -63,10 +104,15 @@ async function run() {
     "analysis.js",
     "server.js",
     "lesson.js",
+    "tutor.js",
     "concepts.js",
   ])
     fs.cpSync(name, tmp + "/" + name, { recursive: true });
+  fs.symlinkSync(__dirname + "/runtime", tmp + "/runtime", "junction");
   fs.mkdirSync(tmp + "/data");
+  const { day } = require("./plan");
+  assert.equal(day("2026-12-18T07:59:59+08:00"), "2026-12-17");
+  assert.equal(day("2026-12-18T08:00:00+08:00"), "2026-12-18");
   fs.mkdirSync(tmp + "/uploads");
   fs.writeFileSync(
     tmp + "/data/access.json",
@@ -106,14 +152,30 @@ async function run() {
   global.fetch = async () => ({
     ok: true,
     json: async () => ({
-      choices: [{ message: { content: JSON.stringify(sample) } }],
+      choices: [
+        {
+          message: {
+            content: sample.solution
+              ? sample.feedback +
+                "§" +
+                JSON.stringify({ kind: "讨论", quote: "速率", finding: "test" })
+              : JSON.stringify(sample),
+          },
+        },
+      ],
     }),
   });
   require(tmp + "/server.js");
-  const browser = await chromium.launch({ channel: "msedge" });
+  const browser = await chromium.launch({
+    channel: "msedge",
+    args: [
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+    ],
+  });
   try {
     const p = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    p.setDefaultTimeout(4500);
+    p.setDefaultTimeout(8500);
     let errors = [];
     p.on("pageerror", (x) => {
       console.log(x.message, x.stack);
@@ -160,6 +222,20 @@ async function run() {
     runCLI("publish", date, version);
     await p.reload();
     await click("q:q-turn");
+
+    await p.route("**/api/asr", (route) =>
+      route.fulfill({ json: { text: "语音输入" } }),
+    );
+    await p.route("**/api/audio", (route) =>
+      route.fulfill({ json: { file: "1234-aaaa.webm" } }),
+    );
+    await click("record");
+    await click("pause");
+    await click("pause");
+    await click("record");
+    await p.waitForFunction(() =>
+      document.getElementById("talk").value.includes("语音输入"),
+    );
     await p.fill("#talk", "保留草稿");
     await p.goBack();
     await p.waitForSelector(".spread");
@@ -172,7 +248,19 @@ async function run() {
     sample.ask = "动能公式中哪一个量变了？";
     await p.fill("#talk", example);
     await click("send");
-    await p.waitForSelector("#personal textarea");
+    await p.waitForSelector('#personal:has-text("注意动能")');
+    const oldHeight = await p
+      .locator("article")
+      .evaluate((n) => n.clientHeight);
+    await click("resize");
+    assert.notEqual(
+      oldHeight,
+      await p.locator("article").evaluate((n) => n.clientHeight),
+    );
+    await click("resize");
+    await click("resize");
+    await click("refs");
+    await click("close");
     assert((await p.innerText("#personal")).includes(sample.feedback));
     Object.assign(sample, {
       status: "部分",
@@ -183,12 +271,18 @@ async function run() {
     await p.fill("#talk", example);
     await click("reply");
     await p.waitForSelector('#personal:has-text("已经分清")');
-    assert(!(await p.locator("textarea").count()));
+    await p.fill("#talk", "为什么只看速率？");
+    await click("reply");
+    await p.waitForSelector("#personal .line:nth-child(6)");
+    assert(!(await p.innerText("#personal")).includes("§"));
     assert.equal((await state()).queue.length, 0);
     await click("next");
     await click("past:0");
     await p.waitForSelector('#personal:has-text("已经分清")');
     assert.equal(await p.locator("footer a").count(), 2);
+    assert((await p.innerText("#personal")).includes("为什么只看速率"));
+    await p.goBack();
+    await p.waitForSelector(".spread");
     await p.click("#logout");
     await p.waitForSelector("#key");
     await p.setViewportSize({ width: 1366, height: 840 });

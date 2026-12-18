@@ -105,7 +105,7 @@ let tab = "past",
   dates = {},
   poll,
   followFiles = [];
-const cn = (t) => new Date(+new Date(t) + 28800000).toISOString().slice(0, 10);
+const cn = (t) => new Date(t).toISOString().slice(0, 10);
 const move = (d, n) =>
   new Date(Date.parse(d) + 86400000 * n).toISOString().slice(0, 10);
 const section = (title, value) =>
@@ -137,61 +137,238 @@ function shown(a) {
     "</p>"
   );
 }
-function review(a) {
+let turnId,
+  zoom = 35;
+function waiting(a) {
+  return a.state === "pending" || a.turns?.at(-1)?.state === "pending";
+}
+function talkLine(text, me = false, label = "") {
   return (
-    shown(a) +
-    (a.ask
-      ? section("再想一步 · 可跳过", a.ask) +
-        (a.reply
-          ? section("补充讲解", a.reply) +
-            shown({ feedback: a.second, state: a.secondState })
-          : '<textarea id="talk" aria-label="补充讲解" maxlength="2000" placeholder="想清楚了，可以补一句"></textarea><div class="actions">' +
-            btn("record", mic + "录音") +
-            btn("reply", "提交补充", "primary") +
-            '</div><small id="status" role="status"></small>')
-      : "")
+    '<div class="line ' +
+    (me ? "mine" : "") +
+    '">' +
+    (label ? "<small>" + e(label) + "</small>" : "") +
+    "<div>" +
+    e(text) +
+    "</div></div>"
   );
+}
+function compose(first) {
+  return (
+    '<div class="studio"><textarea id="talk" aria-label="' +
+    (first ? "你的讲解" : "提问或补充") +
+    '" maxlength="4000" placeholder="' +
+    (first ? "说完后可核对文字，也可以直接打字" : "没听懂的地方，直接问吧") +
+    '">' +
+    e(first ? D.first : "") +
+    '</textarea><div class="dictate">' +
+    btn("record", mic + "点击说话", "speak") +
+    '<meter id="volume" min="0" max="100" aria-label="音量"></meter>' +
+    btn("pause", "暂停") +
+    btn(first ? "send" : "reply", first ? "提交讲解" : "发送", "post") +
+    '</div><small id="status" role="status"></small></div>'
+  );
+}
+function messages(a) {
+  const failed = a.turns?.length
+    ? a.turns.at(-1).state === "failed"
+    : a.state === "failed";
+  return (
+    talkLine(
+      D.first,
+      true,
+      "首次讲解 · " +
+        (a.correct === null
+          ? Q.options.length
+            ? "暂未选答"
+            : "计算题"
+          : a.correct
+            ? "选择正确"
+            : "错选或漏选"),
+    ) +
+    (a.legacyOnly || a.state === "legacy"
+      ? talkLine("旧版练习，可以从这里继续问。")
+      : a.state === "ready" || a.state === "insufficient"
+        ? talkLine(
+            [a.feedback || "可以说说你卡在哪里。", a.ask]
+              .filter(Boolean)
+              .join("\n\n"),
+          )
+        : "") +
+    (a.reply
+      ? talkLine(a.reply, true) + talkLine(a.second || "可以继续讨论。")
+      : "") +
+    (a.turns || [])
+      .map(
+        (t, i) =>
+          talkLine(t.text, true) +
+          (t.state === "ready"
+            ? talkLine(t.answer)
+            : t.state === "pending" && a.partial
+              ? talkLine(a.partial)
+              : t.state === "failed" && i < a.turns.length - 1
+                ? talkLine("这条消息没有收到回复。")
+                : ""),
+      )
+      .join("") +
+    (waiting(a) && !a.partial
+      ? '<small class="thinking">正在思考… 可以先看参考讲解</small>'
+      : "") +
+    (failed ? btn("again", "暂时没有收到回复 · 重试", "ink") : "")
+  );
+}
+function paint(a, force = false) {
+  const box = $("personal");
+  if (!box) return;
+  const stick =
+      force || box.scrollHeight - box.scrollTop - box.clientHeight < 55,
+    top = box.scrollTop;
+  result = a;
+  box.innerHTML = messages(a);
+  box.scrollTop = stick ? box.scrollHeight : top;
+  document.querySelector("[data-a=reply]").disabled = waiting(a);
+  monitor();
 }
 function monitor() {
   clearTimeout(poll);
-  if (result.state !== "pending" && result.secondState !== "pending") return;
+  if (!waiting(result)) return;
   const id = D.id;
-  poll = setTimeout(async () => {
-    if (view !== "study" || D.id !== id || !result) return;
-    try {
-      const x = await api("result?id=" + encodeURIComponent(id));
+  poll = setTimeout(
+    async () => {
       if (view !== "study" || D.id !== id || !result) return;
-      result = x;
-      $("personal").innerHTML = review(x);
-    } catch {
-      if (view !== "study" || D.id !== id || !result) return;
-    }
-    monitor();
-  }, 2200);
+      try {
+        const x = await api("result?id=" + encodeURIComponent(id));
+        if (view === "study" && D.id === id && result) paint(x);
+      } catch {
+        if (view === "study" && D.id === id && result) monitor();
+      }
+    },
+    result.state === "pending" ? 1500 : 650,
+  );
 }
 function end() {
   followFiles = [];
-  monitor();
-  const more = S.queue.some((q) => q.id !== Q.id);
+  turnId = crypto.randomUUID();
+  let more = S.queue.some((q) => q.id !== Q.id);
   return (
-    '<section id="end"><small>首次讲解 · ' +
-    (result.correct === null
-      ? "核对列式"
-      : result.correct
-        ? "选择正确"
-        : "选择有误或漏选") +
-    '</small><div id="personal" aria-live="polite">' +
-    review(result) +
-    '</div><details class="ref"><summary>我的讲解与讲解点</summary><p>' +
-    e(D.first) +
-    "</p>" +
-    Q.criteria.map((c) => "<p>" + e(c.prompt) + "</p>").join("") +
-    "</details>" +
-    reference({ ...Q, ...result }) +
-    btn("next", more ? "下一题 " + arrow : "回到今天", "primary wide") +
+    '<section id="end"><button class="handle" id="handle" aria-label="调整题目高度" data-a="resize"><i></i><span>拖动调节</span></button><div id="personal" role="log"></div><div class="rail">' +
+    btn("refs", "参考讲解") +
+    btn("next", more ? "下一题 →" : "回到今天") +
+    "</div>" +
+    compose(false) +
     "</section>"
   );
 }
+function setupChat() {
+  const area = document.querySelector(".exercise"),
+    bar = $("handle");
+  function height() {
+    if (view === "study" && result)
+      area.style.height =
+        Math.max(265, (visualViewport?.height || innerHeight) - 74) + "px";
+  }
+  function size(n) {
+    zoom = Math.min(68, Math.max(10, n));
+    area.style.setProperty("--split", zoom + "%");
+  }
+  height();
+  size(zoom);
+  window.visualViewport?.addEventListener("resize", height);
+  setupChat.off = () =>
+    window.visualViewport?.removeEventListener("resize", height);
+  let y,
+    drag = false;
+  bar.onpointerdown = (x) => {
+    bar.setPointerCapture(x.pointerId);
+    y = x.clientY;
+    drag = false;
+  };
+  bar.onpointermove = (x) => {
+    if (bar.hasPointerCapture(x.pointerId) && Math.abs(x.clientY - y) > 3) {
+      bar.classList.add("adjusted");
+      drag = true;
+      size(
+        ((x.clientY - area.getBoundingClientRect().top) * 100) /
+          area.clientHeight,
+      );
+    }
+  };
+  bar.onclick = () => {
+    bar.classList.add("adjusted");
+    if (!drag) size(zoom < 20 ? 35 : zoom < 45 ? 65 : 10);
+    drag = false;
+  };
+  const saved = JSON.parse(sessionStorage.getItem("chat." + D.id) || "null");
+  if (saved) {
+    $("talk").value = saved.text;
+    followFiles = saved.files;
+    turnId = saved.id;
+  }
+  paint(result, true);
+}
+function teachingView(a) {
+  if (!a) return "";
+  const cases = a.候选 || a.candidates || [];
+  return (
+    '<details class="ref"><summary>备课与候选追问 · ' +
+    cases.length +
+    "</summary>" +
+    section("已有观察", a.观察 || a.facts) +
+    section("待验证", a.假设 || a.hypothesis) +
+    section("目标", a.目标 || a.goal) +
+    cases
+      .map((c) => section(e(c.when), c.question + "\n" + c.answer))
+      .join("") +
+    "</details>"
+  );
+}
+function extraRecord(r, play) {
+  const ts = r.turns || [];
+  if (!ts.length) return teachingView(r.teaching);
+  return (
+    "<h3>后续讨论 · " +
+    ts.length +
+    " 轮</h3>" +
+    ts
+      .map(
+        (t) =>
+          '<div class="exchange">' +
+          section(
+            e(t.evidence?.kind || "学生") +
+              "　" +
+              new Date(t.createdAt).toLocaleString("zh-CN", {
+                timeZone: "Asia/Shanghai",
+              }),
+            t.text,
+          ) +
+          play(t.files) +
+          section(
+            "回复",
+            t.answer || (t.state === "pending" ? "思考中" : "回复失败"),
+          ) +
+          (t.evidence
+            ? '<details class="ref"><summary>诊断建议' +
+              (t.evidence.human ? " · 建议人工看看" : "") +
+              "</summary>" +
+              section("依据", t.evidence.quote) +
+              section("观察", t.evidence.finding) +
+              section("待验证", t.evidence.check) +
+              "</details>"
+            : "") +
+          "</div>",
+      )
+      .join("") +
+    teachingView(r.teaching)
+  );
+}
+function activeDay(r, d) {
+  return (
+    cn(r.createdAt) === d ||
+    r.turns?.some((t) => cn(t.createdAt) === d) ||
+    (r.follow?.createdAt && cn(r.follow.createdAt) === d)
+  );
+}
+
 function home() {
   main.innerHTML =
     '<div class="spread"><section><small>' +
@@ -224,8 +401,8 @@ function home() {
             (r.state === "pending"
               ? "分析中"
               : r.state === "ready"
-                ? "看反馈"
-                : "看解析") +
+                ? "继续讨论"
+                : "查看讨论") +
             "</small>",
           "logrow",
         ),
@@ -259,16 +436,25 @@ function record(r, q) {
       timeZone: "Asia/Shanghai",
     }) +
     "　" +
+    (cn(r.createdAt) !== dates.past
+      ? "原题 " + dateLabel(cn(r.createdAt)) + " · 本日续聊　"
+      : "") +
     e(r.confidence) +
     "　" +
     tag(
-      r.correct === false ? "错选或漏选" : r.correct ? "选择正确" : "看推导",
+      r.correct === false
+        ? "错选或漏选"
+        : r.correct
+          ? "选择正确"
+          : r.sel?.length
+            ? "看推导"
+            : "未选答",
     ) +
     "</small>" +
     section("他的选择", r.sel?.join("、") || r.text) +
     section("讲解原文", r.first || r.transcript) +
     play(r.files || [r.file].filter(Boolean)) +
-    (r.snapshot
+    (r.snapshot && !r.legacyOnly
       ? "<h3>学生端点评</h3>" +
         shown(a) +
         section("可选追问", a.ask) +
@@ -279,6 +465,7 @@ function record(r, q) {
             shown(r.follow.analysis)
           : "")
       : "<h3>旧版反馈</h3><p>当时提供对错和参考解析，未向学生展示逐项分析。</p>") +
+    extraRecord(r, play) +
     (a.items
       ? '<details class="ref"><summary>后台逐点评价</summary>' +
         section("复盘提示", a.summary) +
@@ -303,7 +490,7 @@ function coach() {
     date = (dates[tab] ??= move(S.today, past ? -1 : 0)),
     l = S.lessons[date],
     list = past
-      ? S.records.filter((r) => cn(r.createdAt) === date)
+      ? S.records.filter((r) => activeDay(r, date))
       : l?.live?.items || l?.draft?.items || [];
   const key = "desk." + tab + date;
   let n = Math.min(list.length - 1, Number(localStorage.getItem(key)) || 0);
@@ -385,6 +572,8 @@ function coach() {
           e(q.title) +
           "</h2>" +
           section("为什么选这题", item.why) +
+          section("回头看", q.review) +
+          teachingView(item.teaching) +
           (original
             ? btn(
                 "source:" + S.records.indexOf(original),
@@ -430,15 +619,31 @@ document.addEventListener("keydown", (ev) => {
   }
 });
 function saveInput() {
+  if (view === "study" && result && $("talk"))
+    sessionStorage.setItem(
+      "chat." + D.id,
+      JSON.stringify({ files: followFiles, id: turnId, text: $("talk").value }),
+    );
   if (view === "study" && D && !result && $("talk")) {
     D.first = $("talk").value;
     sessionStorage.setItem("draft." + Q.id, JSON.stringify(D));
   }
 }
 addEventListener("pagehide", saveInput);
+document.addEventListener("visibilitychange", () => {
+  if (
+    !document.hidden &&
+    !busy &&
+    view === "home" &&
+    S &&
+    !S.coach &&
+    cn(Date.now()) !== S.today
+  )
+    start("home");
+});
 window.onpopstate = async (ev) => {
   if (!S || S.coach || !$("logout") || $("logout").hidden) return;
-  if (busy || rec?.state === "recording") {
+  if (busy || (rec && rec.state !== "inactive")) {
     history.pushState({ page: view }, "");
     notice("请先完成当前操作");
     return;
@@ -484,6 +689,8 @@ async function start(page) {
   history.replaceState({ page: view }, "");
 }
 function show(page) {
+  setupChat.off?.();
+  document.body.classList.remove("conversation");
   clearTimeout(poll);
   view = page;
   document.body.dataset.page = page;
@@ -714,7 +921,11 @@ function draw() {
     type(Q) +
     "题　/　" +
     e(Q.topic) +
-    "</div><h2>" +
+    "</div>" +
+    (Q.review
+      ? '<div class="recap"><b>回头看</b><p>' + e(Q.review) + "</p></div>"
+      : "") +
+    "<h2>" +
     e(Q.prompt).replaceAll("\n", "<br>") +
     "</h2>" +
     diagram(Q.id) +
@@ -747,17 +958,10 @@ function draw() {
           .map((t) => btn("feel:" + t, t, D.confidence === t ? "selected" : ""))
           .join("") +
         "</div>" +
-        '<div class="writing"><textarea id="talk" aria-label="你的讲解" maxlength="4000" placeholder="录音或打字。卡住了也可以讲到哪一步。">' +
-        e(D.first) +
-        '</textarea><div class="actions">' +
-        btn("record", mic + "录音") +
-        btn("send", "提交讲解" + arrow, "primary") +
-        '</div></div><small id="status" role="status">' +
-        (D.first
-          ? "已恢复之前的讲解，可修改后提交。"
-          : "录音转写后可修改，教练可以回听。") +
-        "</small>";
-
+        compose(true) +
+        (Q.options.length
+          ? btn("stuck", "还选不出，先发我的疑问", "stuck")
+          : "");
   main.innerHTML =
     '<div class="back">' +
     btn(
@@ -770,24 +974,27 @@ function draw() {
         }[openQ.from] || "返回"),
     ) +
     "<span>" +
-    (preview
-      ? "预览 · 不计成绩"
-      : !S.queue.some((x) => x.id === Q.id)
-        ? "自主练习"
-        : Q.last === S.today
-          ? "同日加练 · 不影响复习日期"
-          : "今日安排已完成 " + S.done + " 题") +
+    (locked
+      ? "题目讨论"
+      : preview
+        ? "预览 · 不计成绩"
+        : !S.queue.some((x) => x.id === Q.id)
+          ? "自主练习"
+          : Q.last === S.today
+            ? "同日加练 · 不影响复习日期"
+            : "今日安排已完成 " + S.done + " 题") +
     '</span></div><div class="columns exercise">' +
-    questions +
+    (locked
+      ? questions.replace("</article>", prompts + "</article>")
+      : questions) +
     "<aside>" +
     body +
     "</aside></div>";
-  if (locked)
-    (
-      $("end") ||
-      document.querySelector(".assistant:last-of-type") ||
-      $("talk")
-    ).scrollIntoView({ block: "center" });
+  if (locked) {
+    document.body.classList.add("conversation");
+    window.scrollTo(0, 0);
+    setupChat();
+  }
 }
 let noticeTimer;
 function notice(t) {
@@ -797,24 +1004,29 @@ function notice(t) {
 }
 
 function audio() {
-  if (rec?.state === "recording") {
+  if (rec && rec.state !== "inactive") {
     rec.stop();
     return;
   }
   return navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
-    let chunks = [];
+    let chunks = [],
+      context,
+      level;
     let timer;
     try {
       rec = new MediaRecorder(stream);
       rec.ondataavailable = (x) => chunks.push(x.data);
       rec.onstop = async () => {
         busy = true;
+        clearInterval(level);
+        context?.close().catch(() => {});
         clearTimeout(stopTimer);
         clearInterval(timer);
         stream.getTracks().forEach((t) => t.stop());
+        document.querySelector(".studio").classList.remove("recording");
         let blob = new Blob(chunks, { type: rec.mimeType });
         $("status").textContent = "转写中…";
-        document.querySelector("[data-a=record]").innerHTML = mic + "录音";
+        document.querySelector("[data-a=record]").innerHTML = mic + "点击说话";
         try {
           let { text } = await api("asr", blob);
           if (!text) throw Error();
@@ -834,25 +1046,47 @@ function audio() {
         }
       };
       rec.start();
+      try {
+        context = new AudioContext();
+        const analyser = context.createAnalyser(),
+          samples = new Uint8Array(256);
+        analyser.fftSize = 256;
+        context.createMediaStreamSource(stream).connect(analyser);
+        level = setInterval(() => {
+          analyser.getByteTimeDomainData(samples);
+          if ($("volume"))
+            $("volume").value = Math.min(
+              100,
+              2 * Math.max(...samples.map((n) => Math.abs(n - 128))),
+            );
+        }, 90);
+      } catch {}
+      document.querySelector(".studio").classList.add("recording");
+      document.querySelector("[data-a=pause]").textContent = "暂停";
       let seconds = 0;
       timer = setInterval(() => {
+        if (rec.state === "paused") return;
         if (rec.state !== "recording") {
           clearInterval(timer);
           return;
         }
         seconds++;
+        if (seconds >= 120) {
+          rec.stop();
+          return;
+        }
         $("status").textContent =
           "录音中　" +
           pad(Math.floor(seconds / 60)) +
           " : " +
           pad(seconds % 60) +
-          " / 01 : 30";
+          " / 02 : 00";
       }, 1000);
       stopTimer = setTimeout(() => {
-        if (rec.state === "recording") rec.stop();
-      }, 90000);
+        if (rec.state !== "inactive") rec.stop();
+      }, 300000);
       document.querySelector("[data-a=record]").textContent = "■ 停止录音";
-      $("status").textContent = "录音中，最长 90 秒。转写后录音会留档。";
+      $("status").textContent = "录音中，最长 120 秒。转写后录音会留档。";
     } catch (x) {
       stream.getTracks().forEach((t) => t.stop());
       throw x;
@@ -903,7 +1137,7 @@ async function act(a) {
     dates.past = cn(r.createdAt);
     localStorage.setItem(
       "desk.past" + dates.past,
-      S.records.filter((x) => cn(x.createdAt) === dates.past).indexOf(r),
+      S.records.filter((x) => activeDay(x, dates.past)).indexOf(r),
     );
     return coach();
   }
@@ -911,12 +1145,52 @@ async function act(a) {
     const r = await api("result?id=" + encodeURIComponent(S.history[v].id));
     return openQ(r.q.id, r);
   }
+
+  if (k === "resize") return;
+  if (k === "pause") {
+    const b = document.querySelector("[data-a=pause]");
+    if (rec.state === "paused") {
+      rec.resume();
+      b.textContent = "暂停";
+    } else {
+      rec.pause();
+      b.textContent = "继续";
+      $("status").textContent = "已暂停，可继续或停止录音";
+    }
+    return;
+  }
+  if (k === "refs") {
+    const dialog = document.createElement("dialog");
+    dialog.className = "reader";
+    dialog.innerHTML = btn("close", "关闭 ×") + reference({ ...Q, ...result });
+    dialog.querySelectorAll("details").forEach((d) => (d.open = true));
+    dialog.onclose = () => dialog.remove();
+    main.append(dialog);
+    dialog.showModal();
+    return;
+  }
+  if (k === "close") return document.querySelector("dialog").close();
+  if (k === "again") {
+    return paint(await api("result", { id: D.id, retry: true }), true);
+  }
   if (k === "reply") {
+    if (waiting(result)) return notice("等这条回复完成后再发");
     const first = $("talk").value.trim();
     if (!first) return notice("先说说你的想法");
-    result = await api("result", { id: D.id, first, files: followFiles });
-    $("personal").innerHTML = review(result);
-    return monitor();
+    $("talk").readOnly = true;
+    const x = await api("result", {
+      id: D.id,
+      turnId,
+      first,
+      files: followFiles,
+    });
+    $("talk").value = "";
+    $("status").textContent = "";
+    sessionStorage.removeItem("chat." + D.id);
+    turnId = crypto.randomUUID();
+    followFiles = [];
+    paint(x, true);
+    return;
   }
   if (k === "login") {
     try {
@@ -972,14 +1246,20 @@ async function act(a) {
       document.querySelector(".writing").scrollIntoView({ block: "nearest" });
     return;
   }
-  if (k === "send") {
-    if (Q.options.length && !D.sel.length) throw Error("请先选择答案");
+  if (k === "stuck") {
+    if (!$("talk").value.trim()) return notice("可以先说一句卡在哪一步");
+    D.confidence = "没把握";
+    D.sel = [];
+  }
+  if (k === "send" || k === "stuck") {
+    if (k === "send" && Q.options.length && !D.sel.length)
+      throw Error("请先选择答案");
     if (!D.confidence) throw Error("选一下你有没有把握");
     const first = $("talk").value.trim();
     if (!first) throw Error("请先讲一句判断依据，或者说说哪里卡住了");
     $("talk").readOnly = true;
     D.first = first;
-    result = await api("submit", { ...D, first });
+    result = await api("submit", { ...D, first, stuck: k === "stuck" });
     if (result.test) {
       result = null;
       $("status").textContent =
@@ -991,8 +1271,10 @@ async function act(a) {
     return;
   }
   if (k === "next") {
+    const go = S.queue.some((q) => q.id !== Q.id);
+    saveInput();
     await start("home");
-    if (view === "home" && S.queue[0]) openQ(S.queue[0].id);
+    if (go && view === "home" && S.queue[0]) openQ(S.queue[0].id);
     return;
   }
 }
@@ -1002,13 +1284,15 @@ document.addEventListener("keydown", (ev) => {
     ev.key === "Enter" &&
     (ev.ctrlKey || ev.metaKey)
   )
-    document.querySelector("[data-a=send]")?.click();
+    document
+      .querySelector(result ? "[data-a=reply]" : "[data-a=send]")
+      ?.click();
 });
 document.addEventListener("click", async (ev) => {
   let b = ev.target.closest("button");
   if (!b || busy) return;
   const a = b.dataset.a || b.id;
-  if (rec?.state === "recording" && a !== "record") {
+  if (rec && rec.state !== "inactive" && !["record", "pause"].includes(a)) {
     notice("先停止录音，再继续操作");
     return;
   }
@@ -1026,7 +1310,7 @@ document.addEventListener("click", async (ev) => {
     notice(a === "record" ? "麦克风不可用，请允许录音或改用打字。" : x.message);
   } finally {
     busy = false;
-    b.disabled = false;
+    b.disabled = a === "reply" && !!result && waiting(result);
     if ($("talk")) $("talk").readOnly = false;
   }
 });

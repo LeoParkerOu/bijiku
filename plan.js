@@ -1,7 +1,6 @@
 const { organize, units } = require("./concepts");
-// Calendar dates in China. A completed question counts at most once per day.
-const day = (t = Date.now()) =>
-  new Date(+new Date(t) + 28800000).toISOString().slice(0, 10);
+// Learning day rolls over at 08:00 in China (00:00 UTC). A completed question counts at most once per day.
+const day = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
 const shift = (d, n) =>
   new Date(Date.parse(d) + 86400000 * n).toISOString().slice(0, 10);
 const groups = [
