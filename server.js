@@ -34,6 +34,34 @@ const { plan, day } = require("./plan");
 const { daily, feedback } = require("./lesson");
 const tutor = require("./tutor"),
   enqueue = tutor.start(read, write, plan);
+
+function release(s, version) {
+  s.quizClosed = version;
+  for (const x of s.records)
+    if (x.lesson === version && x.analysis?.state === "sealed") {
+      x.analysis = x.first
+        ? { state: "pending" }
+        : {
+            state: "ready",
+            items: [],
+            feedback: "已交卷。可以展开参考讲解，也可以直接问。",
+            summary: "只提交选择，推理待核。",
+          };
+      x.grade = x.first ? "待核对" : "未讲解";
+    }
+}
+function expire() {
+  const s = read(),
+    v = require("./lesson").slot(require("./lesson").load(), day())?.version;
+  const old = s.records.find(
+    (x) => x.analysis?.state === "sealed" && x.lesson !== v,
+  );
+  if (old) {
+    release(s, old.lesson);
+    write(s);
+    enqueue();
+  }
+}
 const access = JSON.parse(fs.readFileSync(path.join(data, "access.json")));
 const hash = (x) => crypto.createHash("sha256").update(x).digest("hex");
 const server = http.createServer(async (req, res) => {
@@ -74,6 +102,7 @@ const server = http.createServer(async (req, res) => {
         return json({});
       }
       if (u.pathname === "/api/state") {
+        expire();
         let s = read(),
           p = daily(s);
         res.setHeader(
@@ -113,7 +142,34 @@ const server = http.createServer(async (req, res) => {
           weak,
           multi: Array.isArray(answer),
         });
+        const current = require("./lesson").slot(p.lessons, p.today);
+        const view = (q) =>
+          p.mask.has(q.id)
+            ? {
+                id: q.id,
+                options: q.options,
+                prompt: q.prompt,
+                criteria: [],
+                stage: 0,
+                topic: "综合辨析",
+                title:
+                  "第 " +
+                  (current.items.findIndex((i) => i.q.id === q.id) + 1) +
+                  " 题",
+                multi: Array.isArray(q.answer),
+                quiz: true,
+                reason: "独立判断",
+              }
+            : current?.kind === "theme" && p.queue.some((x) => x.id === q.id)
+              ? {
+                  ...clean(q),
+                  topic: "力学",
+                  reason: q.review ? "回头看" : "练习",
+                }
+              : clean(q);
         return json({
+          quiz: p.quiz,
+          closed: p.closed,
           today: p.today,
           topics: p.topics,
           done: p.done,
@@ -122,13 +178,15 @@ const server = http.createServer(async (req, res) => {
           lessons: coach ? p.lessons : undefined,
           rows: coach
             ? p.rows.map((q) => ({ ...q, multi: Array.isArray(q.answer) }))
-            : p.rows.map(clean),
-          queue: p.queue.map(clean),
+            : p.rows.filter((q) => !p.mask.has(q.id)).map(view),
+          queue: p.queue.map(view),
 
           coach,
           focus: p.topics.some((t) => t.name === s.focus) ? s.focus : "",
           draft:
-            s.draft && p.rows.some((q) => q.id === s.draft.questionId)
+            s.draft &&
+            !p.mask.has(s.draft.questionId) &&
+            p.rows.some((q) => q.id === s.draft.questionId)
               ? {
                   id: s.draft.id,
                   questionId: s.draft.questionId,
@@ -143,6 +201,7 @@ const server = http.createServer(async (req, res) => {
           history: coach
             ? undefined
             : p.records
+                .filter((r) => !p.mask.has(r.questionId))
                 .filter(
                   (r) =>
                     r.snapshot ||
@@ -171,17 +230,22 @@ const server = http.createServer(async (req, res) => {
         });
       }
       if (!coach && u.pathname === "/api/result") {
-        const s = read(),
-          p = post
+        const p = post
             ? JSON.parse(await body(req))
             : { id: u.searchParams.get("id") },
+          s = read(),
           r = s.records.find(
             (x) =>
               x.id === p.id &&
               (x.snapshot ||
                 (x.analysis?.items && x.first && Array.isArray(x.sel))),
           );
-        if (!r) return json({}, 404);
+        if (
+          !r ||
+          r.analysis?.state === "sealed" ||
+          daily(s).mask.has(r.questionId)
+        )
+          return json({}, 404);
         if (!r.snapshot) {
           const q = plan(s.questions, []).rows.find(
             (q) => q.id === r.questionId,
@@ -310,6 +374,17 @@ const server = http.createServer(async (req, res) => {
         enqueue();
         return json({});
       }
+      if (post && !coach && u.pathname === "/api/finish") {
+        const { version } = JSON.parse(await body(req)),
+          s = read(),
+          d = daily(s);
+        if (!d.quiz || d.closed || version !== d.version || !d.done)
+          return json({}, 409);
+        release(s, version);
+        write(s);
+        enqueue();
+        return json({ ok: true });
+      }
       if (post && u.pathname === "/api/submit" && !coach) {
         const p = JSON.parse(await body(req)),
           s = read();
@@ -318,8 +393,35 @@ const server = http.createServer(async (req, res) => {
           q = assigned || d.rows.find((x) => x.id === p.questionId);
         if (!q || typeof p.id !== "string" || !p.id || p.id.length > 80)
           return json({}, 400);
+        const sealed = d.mask.has(q.id);
+        if (
+          p.quiz &&
+          d.closed &&
+          p.quiz === d.version &&
+          s.records.some(
+            (x) =>
+              x.lesson === p.quiz && x.id === p.id && x.questionId === q.id,
+          )
+        )
+          return json({ saved: true });
+        if (p.quiz && (p.quiz !== d.version || !d.quiz || d.closed))
+          return json({}, 409);
+        if (sealed && (!assigned || p.quiz !== d.version)) {
+          if (
+            s.records.some(
+              (x) =>
+                x.id === p.id &&
+                x.lesson === d.version &&
+                x.questionId === q.id,
+            )
+          )
+            return json({ saved: true });
+          return json({}, 409);
+        }
         const ans = [q.answer].flat();
         const existing = s.records.find((r) => r.id === p.id);
+        if (existing && (existing.analysis?.state === "sealed" || sealed))
+          return json({}, 409);
         if (existing)
           return existing.questionId === q.id
             ? json({
@@ -338,7 +440,7 @@ const server = http.createServer(async (req, res) => {
           (!Array.isArray(q.answer) && p.sel.length > 1) ||
           !["确定", "没把握"].includes(p.confidence) ||
           typeof p.first !== "string" ||
-          !p.first.trim() ||
+          (!sealed && !p.first.trim()) ||
           p.first.length > 4000 ||
           !Array.isArray(p.files) ||
           p.files.some(
@@ -365,7 +467,12 @@ const server = http.createServer(async (req, res) => {
           questionId: q.id,
           topic: q.topic,
           subject: "physics",
-          kind: "复盘",
+          model: assigned
+            ? require("./lesson")
+                .slot(d.lessons, d.today)
+                .items.find((i) => i.q.id === q.id)?.model
+            : undefined,
+          kind: sealed ? "小测" : "复盘",
           sel: p.sel,
           text: p.sel.join("、") || p.first,
           first: p.first.trim(),
@@ -376,12 +483,19 @@ const server = http.createServer(async (req, res) => {
           grade: "待核对",
           analysis: { state: "pending" },
         };
-        if (s.draft?.id === p.id && s.draft.questionId === q.id) {
+        if (!sealed && s.draft?.id === p.id && s.draft.questionId === q.id) {
           if (s.draft.revealed) r.confidence = "没把握";
           r.legacyDraft = s.draft;
           delete s.draft;
         }
         s.records.push(r);
+        if (sealed) {
+          r.analysis = { state: "sealed" };
+          if (d.queue.length === 1) release(s, d.version);
+          write(s);
+          if (d.queue.length === 1) enqueue();
+          return json({ saved: true });
+        }
         s.progress.currentQuestionId = q.id;
         write(s);
         enqueue();

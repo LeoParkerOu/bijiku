@@ -105,6 +105,7 @@ async function run() {
     "server.js",
     "lesson.js",
     "tutor.js",
+    "branches.json",
     "concepts.js",
   ])
     fs.cpSync(name, tmp + "/" + name, { recursive: true });
@@ -295,6 +296,155 @@ async function run() {
     await p.waitForSelector('.sheets:has-text("私有依据")');
     assert(!(await p.innerText("body")).match(/化学|英语|undefined/));
     assert.deepEqual(errors, []);
+    // Exercise a future weekend without changing the computer clock or any real records.
+    const lesson = require(tmp + "/lesson.js");
+    const quiz = {
+      date: "2026-12-26",
+      kind: "quiz",
+      items: before.rows
+        .filter((x) => x.options.length)
+        .slice(0, 15)
+        .map((x, i) => ({ ...item, id: x.id, model: "模型" + (i % 5) })),
+    };
+    assert.throws(() => lesson.validate({ ...quiz, date: "2026-12-19" }, {}));
+    lesson.validate(quiz, {});
+    assert.throws(() =>
+      lesson.validate(
+        {
+          ...quiz,
+          items: quiz.items.map((x) => ({ ...x, model: "单一模型" })),
+        },
+        {},
+      ),
+    );
+    const group = ["轻复习", "深复习", "引导", "辨析", "迁移"].map(
+      (role, i) => ({ role, scene: String(i), teaching: { candidates: [{}] } }),
+    );
+    const theme = {
+      kind: "theme",
+      theme: "检验",
+      items: group,
+      date: "2026-12-19",
+    };
+    lesson.validate(theme, {});
+    group[3].scene = group[4].scene;
+    assert.throws(() => lesson.validate(theme, {}));
+    const realNow = Date.now;
+    const sat = Date.parse("2026-12-26T00:01Z");
+    Date.now = () => sat;
+    const live = {
+      kind: "quiz",
+      version: "quizTest",
+      items: quiz.items.map((x) => ({
+        q: before.rows.find((y) => y.id === x.id),
+      })),
+    };
+    fs.writeFileSync(
+      tmp + "/data/lessons.json",
+      JSON.stringify({ [quiz.date]: { live } }),
+    );
+    await p.click("#logout");
+    await p.waitForSelector("#key");
+    await p.setViewportSize({ width: 360, height: 800 });
+    await p.fill("#key", "student");
+    await click("login");
+    await p.waitForSelector(".spread");
+    let s = await state();
+    assert.equal(s.total, 15);
+    assert(!s.queue[0].criteria.length && !s.queue[0].answer);
+    const answerOne = async () => {
+      await click("q:" + s.queue[0].id);
+      await click("opt:0");
+      await click("feel:确定");
+      await click("send");
+    };
+    await answerOne();
+    await p.waitForFunction(() =>
+      document.body.innerText.includes("已完成 1 题"),
+    );
+    Date.now = () => sat + 86400000;
+    await p.reload();
+    await p.waitForSelector(".spread");
+    s = await state();
+    assert.equal(s.done, 1);
+    assert.equal(s.queue.length, 14);
+    let sealed = JSON.parse(
+      fs.readFileSync(tmp + "/data/state.json"),
+    ).records.at(-1);
+    assert.equal(sealed.analysis.state, "sealed");
+    assert.equal(
+      await p.evaluate(
+        (id) => fetch("/api/result?id=" + id).then((r) => r.status),
+        sealed.id,
+      ),
+      404,
+    );
+    assert(!s.history.some((x) => x.id === sealed.id));
+    assert(!s.rows.some((x) => x.id === sealed.questionId));
+    await click("finish");
+    await p.waitForFunction(() =>
+      document.body.innerText.includes("小测已交卷"),
+    );
+    s = await state();
+    assert.equal(s.done, 1);
+    assert.equal(s.queue.length, 0);
+    assert(s.history.some((x) => x.id === sealed.id));
+    await click("past:0");
+    await p.waitForSelector("#personal");
+    await click("refs");
+    await click("close");
+    Date.now = () => sat + 2 * 86400000;
+    assert.equal((await state()).total, 0);
+    const more = async (index, limit) => {
+      const saturday = sat + 7 * 86400000 * index;
+      Date.now = () => saturday;
+      const next = { ...live, version: "test" + index };
+      fs.writeFileSync(
+        tmp + "/data/lessons.json",
+        JSON.stringify({ [day(saturday)]: { live: next } }),
+      );
+      let a = await state();
+      for (const q of a.queue.slice(0, limit)) {
+        const x = await p.evaluate(
+          async ({ q, v }) => {
+            const resp = await fetch("/api/submit", {
+              method: "POST",
+              headers: { "x-lab": "1" },
+              body: JSON.stringify({
+                quiz: v,
+                id: crypto.randomUUID(),
+                questionId: q.id,
+                confidence: "没把握",
+                sel: [q.options[0]],
+                first: "",
+                files: [],
+              }),
+            });
+            return resp.json();
+          },
+          { q, v: next.version },
+        );
+        assert.deepEqual(x, { saved: true });
+      }
+      a = await state();
+      assert.equal(a.done, limit);
+      assert.equal(a.closed, limit === 15);
+      Date.now = () => saturday + 172800000;
+      await state();
+      assert(
+        !JSON.parse(fs.readFileSync(tmp + "/data/state.json")).records.some(
+          (r) => r.analysis?.state === "sealed",
+        ),
+      );
+    };
+    await more(1, 15);
+    await more(2, 3);
+    Date.now = realNow;
+    assert.deepEqual(errors, []);
+    console.log(
+      "PASS review/transfer validation, quiz dates, resume, sealed feedback, early finish and release",
+    );
+
     console.log(
       "PASS manual plans, access, draft, navigation, feedback, follow, history, coach",
     );

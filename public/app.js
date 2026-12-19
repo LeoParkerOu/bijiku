@@ -98,7 +98,7 @@ const visible = () => true;
 
 const subjectName = () => "物理";
 function instructions() {
-  return '<h2>复习时间仅供参考</h2><p>先讲清概念，再换一个情境试试。独立答对、确定且讲清全部要点后，按期复习的间隔逐渐延长。</p><div class="steps">3 → 7 → 14 → 30 → 60 天</div><p>答错、没把握或讲解不完整时，明天到期。分析未完成和计算题暂按待复核安排。每天只计同题首次完成，提前做对不推迟复习。</p>';
+  return '<h2>复习时间仅供参考</h2><p>这里的日期只作提醒，不会自动加进今天的任务。复习可以换个情境，不必重做原题。独立答对、确定且讲清全部要点后，按期复习的间隔逐渐延长。</p><div class="steps">3 → 7 → 14 → 30 → 60 天</div><p>答错、没把握或讲解不完整时，明天到期。分析未完成和计算题暂按待复核安排。每天只计同题首次完成，提前做对不推迟复习。</p>';
 }
 const deskLink = new URLSearchParams(location.search).has("desk");
 let tab = "past",
@@ -124,6 +124,7 @@ function reference(q) {
   );
 }
 function shown(a) {
+  if (a?.state === "sealed") return "<p>已保存，交卷后开放反馈。</p>";
   if (a?.state === "legacy") return "<p>之前的练习，可回看讲解和参考解析。</p>";
   if (a?.state === "pending")
     return '<p class="waiting">正在核对你的讲解，可以先做下一题，稍后从练习记录查看。</p>';
@@ -158,14 +159,28 @@ function compose(first) {
     '<div class="studio"><textarea id="talk" aria-label="' +
     (first ? "你的讲解" : "提问或补充") +
     '" maxlength="4000" placeholder="' +
-    (first ? "说完后可核对文字，也可以直接打字" : "没听懂的地方，直接问吧") +
+    (first
+      ? Q.quiz
+        ? "选填 · 可以说一句理由"
+        : "说完后可核对文字，也可以直接打字"
+      : "没听懂的地方，直接问吧") +
     '">' +
     e(first ? D.first : "") +
     '</textarea><div class="dictate">' +
     btn("record", mic + "点击说话", "speak") +
     '<meter id="volume" min="0" max="100" aria-label="音量"></meter>' +
     btn("pause", "暂停") +
-    btn(first ? "send" : "reply", first ? "提交讲解" : "发送", "post") +
+    btn(
+      first ? "send" : "reply",
+      first
+        ? Q.quiz
+          ? S.queue.length === 1
+            ? "保存并交卷"
+            : "保存，下一题"
+          : "提交讲解"
+        : "发送",
+      "post",
+    ) +
     '</div><small id="status" role="status"></small></div>'
   );
 }
@@ -175,16 +190,14 @@ function messages(a) {
     : a.state === "failed";
   return (
     talkLine(
-      D.first,
+      D.first || D.sel.join("、"),
       true,
-      "首次讲解 · " +
-        (a.correct === null
-          ? Q.options.length
-            ? "暂未选答"
-            : "计算题"
-          : a.correct
-            ? "选择正确"
-            : "错选或漏选"),
+      (D.first ? "首次讲解" : "我的选择") +
+        (a.state === "ready" && !a.ask && a.correct != null
+          ? a.correct
+            ? " · 选择正确"
+            : " · 错选或漏选"
+          : ""),
     ) +
     (a.legacyOnly || a.state === "legacy"
       ? talkLine("旧版练习，可以从这里继续问。")
@@ -317,7 +330,12 @@ function teachingView(a) {
     section("待验证", a.假设 || a.hypothesis) +
     section("目标", a.目标 || a.goal) +
     cases
-      .map((c) => section(e(c.when), c.question + "\n" + c.answer))
+      .map((c) =>
+        section(
+          e(c.when),
+          [c.hint, c.question, c.answer, c.ifStuck].filter(Boolean).join("\n"),
+        ),
+      )
       .join("") +
     "</details>"
   );
@@ -370,6 +388,21 @@ function activeDay(r, d) {
 }
 
 function home() {
+  if (S.quiz && !S.closed) {
+    main.innerHTML =
+      '<div class="spread"><section><small>' +
+      dateline() +
+      "</small><h1>周末辨析</h1><p>已保存 " +
+      S.done +
+      " / " +
+      S.total +
+      " 题 · 周一早上 8 点前可以回来继续</p>" +
+      S.queue.map(row).join("") +
+      "</section><aside><h3>先自己判断</h3><p>选好答案和把握程度就能保存。想说理由，可以补一句。每题保存后不能改，交卷后一起看解析。</p>" +
+      (S.done ? btn("finish", "提前交卷") : "") +
+      "</aside></div>";
+    return;
+  }
   main.innerHTML =
     '<div class="spread"><section><small>' +
     dateline() +
@@ -377,11 +410,17 @@ function home() {
     (S.total
       ? S.queue.length
         ? "今日练习"
-        : "今天的安排已完成"
+        : S.quiz
+          ? "小测已交卷"
+          : "今天的安排已完成"
       : "今天还没有安排") +
     "</h1><p>" +
     (S.total
-      ? "已完成 " + S.done + " / " + S.total + " 题"
+      ? (S.quiz ? "在练习记录中看解析 · 已答 " : "已完成 ") +
+        S.done +
+        " / " +
+        S.total +
+        " 题"
       : "想先练一题，可以从题库自由选择。") +
     "</p>" +
     S.queue.map(row).join("") +
@@ -440,6 +479,11 @@ function record(r, q) {
       ? "原题 " + dateLabel(cn(r.createdAt)) + " · 本日续聊　"
       : "") +
     e(r.confidence) +
+    (r.kind === "小测"
+      ? " · 小测"
+      : r.teaching?.环节
+        ? " · " + e(r.teaching.环节)
+        : "") +
     "　" +
     tag(
       r.correct === false
@@ -488,9 +532,16 @@ function coach() {
     btn("desk:plan", "今日推题", tab === "plan" ? "active" : "");
   const past = tab === "past",
     date = (dates[tab] ??= move(S.today, past ? -1 : 0)),
-    l = S.lessons[date],
+    prev = S.lessons[move(date, -1)],
+    l =
+      S.lessons[date] ||
+      ((prev?.live || prev?.draft)?.kind === "quiz" ? prev : null),
+    quizVersion = l?.live?.kind === "quiz" ? l.live.version : null,
     list = past
-      ? S.records.filter((r) => activeDay(r, date))
+      ? S.records.filter(
+          (r) =>
+            activeDay(r, date) || (quizVersion && r.lesson === quizVersion),
+        )
       : l?.live?.items || l?.draft?.items || [];
   const key = "desk." + tab + date;
   let n = Math.min(list.length - 1, Number(localStorage.getItem(key)) || 0);
@@ -527,7 +578,68 @@ function coach() {
         " 题",
     ) +
     btn("refresh", "刷新") +
+    (!past
+      ? Object.keys(S.lessons)
+          .sort()
+          .filter((d) => d > date && S.lessons[d].draft)
+          .slice(0, 1)
+          .map((d) => btn("preview:" + d, dateLabel(d) + " 草稿 ›"))
+          .join("")
+      : "") +
     "</div>";
+  const batch = l?.live || l?.draft;
+  if (!past && batch?.theme)
+    html +=
+      "<p>" +
+      e(batch.theme) +
+      " · " +
+      e(item?.role) +
+      "　" +
+      e(item?.scene || "") +
+      "</p>";
+  if (!past && batch?.kind === "quiz")
+    html += "<p>周末辨析 · 周六至周一早上 8 点 · 交卷前隐藏讲解点</p>";
+  if (past && list.some((x) => x.kind === "小测")) {
+    const qs = list.filter(
+        (x) => x.kind === "小测" && (!quizVersion || x.lesson === quizVersion),
+      ),
+      trouble = qs.filter(
+        (x) => x.correct === false && x.confidence === "确定",
+      );
+    html +=
+      "<p>小测已答 " +
+      qs.length +
+      " 题 · 没把握 " +
+      qs.filter((x) => x.confidence === "没把握").length +
+      " 题 · 确定却选错 " +
+      trouble.length +
+      " 题　" +
+      trouble
+        .map((x) => btn("goto:" + list.indexOf(x), e(x.snapshot.title), "ink"))
+        .join(" ") +
+      "</p>";
+  }
+  if (past && quizVersion) {
+    const weak = list.filter(
+      (x) =>
+        x.lesson === quizVersion &&
+        (x.correct !== true || x.confidence !== "确定"),
+    );
+    if (weak.length)
+      html +=
+        "<p>待核实　" +
+        [...new Set(weak.map((r) => r.model || r.topic))]
+          .map((m) =>
+            btn(
+              "goto:" +
+                list.indexOf(weak.find((r) => (r.model || r.topic) === m)),
+              e(m),
+              "ink",
+            ),
+          )
+          .join(" ") +
+        "</p>";
+  }
   if (q) {
     const original = S.records.find((r) => r.id === item.source && item.source);
     const completed =
@@ -553,7 +665,9 @@ function coach() {
             '<div class="option">' + tag("ABCD"[i]) + " " + e(o) + "</div>",
         )
         .join("") +
-      "<h3>讲解点" +
+      (batch?.kind === "quiz" || item.kind === "小测"
+        ? "<h3>交卷后可对照"
+        : "<h3>讲解点") +
       (past && !item.snapshot && !item.analysis?.items
         ? " · 按现有题库还原"
         : "") +
@@ -846,11 +960,12 @@ function stats() {
     .join("");
 }
 
-function openQ(id, old) {
-  history.pushState({ page: "study" }, "");
+function openQ(id, old, replace = false) {
+  if (replace) history.replaceState({ page: "study" }, "");
+  else history.pushState({ page: "study" }, "");
   Q = old
     ? { ...old.q, multi: Array.isArray(old.q.answer) }
-    : S.rows.find((q) => q.id === id);
+    : S.queue.find((q) => q.id === id) || S.rows.find((q) => q.id === id);
   D = (!S.coach &&
     S.draft?.questionId === id && {
       ...S.draft,
@@ -866,7 +981,11 @@ function openQ(id, old) {
   };
   result = old || null;
   if (old) D = { id: old.id, sel: old.sel, first: old.first, files: [] };
-  else D = JSON.parse(sessionStorage.getItem("draft." + id)) || D;
+  else {
+    const saved = JSON.parse(sessionStorage.getItem("draft." + id));
+    if (saved && saved.quiz === (Q.quiz ? S.version : undefined)) D = saved;
+    if (Q.quiz) D.quiz = S.version;
+  }
   openQ.returnState = {
     y: scrollY,
     query: $("search")?.value,
@@ -884,7 +1003,7 @@ function draw() {
   const choices = Q.options
     .map((o, i) => {
       const picked = D.sel.includes(o),
-        right = result?.answer.includes(o);
+        selectedClass = picked ? "chosen" : "";
       return (
         '<button data-a="opt:' +
         i +
@@ -893,23 +1012,13 @@ function draw() {
         '" ' +
         (locked || preview ? "disabled" : "") +
         ' class="opt ' +
-        (right ? "right" : picked ? (result ? "wrong" : "chosen") : "") +
+        selectedClass +
         '"><b>' +
         String.fromCharCode(65 + i) +
         "</b><span>" +
         e(o) +
         "</span><i>" +
-        (right
-          ? picked
-            ? "✓"
-            : Q.multi
-              ? "漏选"
-              : "正确"
-          : picked
-            ? result
-              ? "×"
-              : "✓"
-            : "") +
+        (picked ? "✓" : "") +
         "</i></button>"
       );
     })
@@ -952,14 +1061,14 @@ function draw() {
       "</p>"
     : result
       ? end()
-      : prompts +
+      : (Q.quiz ? "<p>保存后不能修改，交卷后看解析。</p>" : prompts) +
         '<div class="feel"><b>有把握吗？</b>' +
         ["确定", "没把握"]
           .map((t) => btn("feel:" + t, t, D.confidence === t ? "selected" : ""))
           .join("") +
         "</div>" +
         compose(true) +
-        (Q.options.length
+        (Q.options.length && !Q.quiz
           ? btn("stuck", "还选不出，先发我的疑问", "stuck")
           : "");
   main.innerHTML =
@@ -1118,6 +1227,17 @@ async function act(a) {
     return;
   }
 
+  if (k === "preview") {
+    dates.plan = v;
+    return coach();
+  }
+  if (k === "finish") {
+    if (confirm("交卷后不能继续答剩下的题。现在交卷吗？")) {
+      await api("finish", { version: S.version });
+      return start("home");
+    }
+    return;
+  }
   if (k === "refresh") return start();
   if (k === "desk") {
     tab = v;
@@ -1242,6 +1362,7 @@ async function act(a) {
       el.classList.toggle("selected", on);
       el.setAttribute("aria-pressed", on);
     });
+    saveInput();
     if (k === "feel" && (D.sel.length || !Q.options.length))
       document.querySelector(".writing").scrollIntoView({ block: "nearest" });
     return;
@@ -1256,10 +1377,20 @@ async function act(a) {
       throw Error("请先选择答案");
     if (!D.confidence) throw Error("选一下你有没有把握");
     const first = $("talk").value.trim();
-    if (!first) throw Error("请先讲一句判断依据，或者说说哪里卡住了");
+    if (!first && !Q.quiz)
+      throw Error("请先讲一句判断依据，或者说说哪里卡住了");
     $("talk").readOnly = true;
     D.first = first;
+    saveInput();
     result = await api("submit", { ...D, first, stuck: k === "stuck" });
+    if (result.saved) {
+      sessionStorage.removeItem("draft." + Q.id);
+      await start("home");
+      if (S.quiz && S.queue.length) {
+        openQ(S.queue[0].id, null, true);
+      }
+      return;
+    }
     if (result.test) {
       result = null;
       $("status").textContent =

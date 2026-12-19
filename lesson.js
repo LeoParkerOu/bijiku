@@ -5,9 +5,64 @@ const file = __dirname + "/data/lessons.json";
 function load() {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : {};
 }
-function daily(s) {
-  const lessons = load(),
-    today = day();
+
+const { shift } = require("./plan");
+function slot(lessons, today) {
+  const prev = lessons[shift(today, -1)]?.live;
+  return lessons[today]?.live || (prev?.kind === "quiz" ? prev : null);
+}
+function validate(input, book) {
+  const { date, items, kind, theme } = input;
+  assert(
+    book[shift(date, -1)]?.live?.kind !== "quiz" &&
+      book[shift(date, -1)]?.draft?.kind !== "quiz",
+    "前一天有周末小测",
+  );
+  if (kind === "quiz") {
+    assert(
+      date >= "2026-12-26" && new Date(date).getUTCDay() === 6,
+      "首测最早12月26日，选周六",
+    );
+    assert(
+      !book[shift(date, 1)]?.live && !book[shift(date, 1)]?.draft,
+      "周日已有安排",
+    );
+    assert(
+      items.length >= 12 &&
+        items.length <= 16 &&
+        items.every((x) => x.id && !x.q && !x.review && x.model),
+      "选12至16道已有辨析题，标明模型",
+    );
+    assert(
+      new Set(items.map((x) => x.model)).size >= 4 &&
+        items.every((x, i) => !i || items[i - 1].model !== x.model),
+      "至少四类模型，交错排列",
+    );
+    return;
+  }
+  assert(items.length > 0 && items.length <= 6, "常规训练为六题以内");
+  if (kind === "theme") {
+    assert(theme?.trim() && [5, 6].includes(items.length));
+    assert(
+      items.slice(0, -3).every((x) => ["轻复习", "深复习"].includes(x.role)),
+    );
+    const group = items.slice(-3);
+    assert(
+      group.every(
+        (x, i) =>
+          x.role === ["引导", "辨析", "迁移"][i] &&
+          x.scene?.trim() &&
+          x.teaching?.candidates?.length,
+      ),
+    );
+    assert(
+      new Set(group.map((x) => x.scene.trim())).size === 3,
+      "同专题三题要换情境",
+    );
+  } else assert(!kind || kind === "short");
+}
+function daily(s, today = day()) {
+  const lessons = load();
   const catalog = new Map(plan(s.questions, []).rows.map((q) => [q.id, q])),
     additional = [];
   for (const [date, l] of Object.entries(lessons).sort())
@@ -19,7 +74,10 @@ function daily(s) {
         }
       }
   const p = plan(s.questions, s.records, s.focus, today, additional),
-    live = lessons[today]?.live;
+    live = slot(lessons, today);
+  p.quiz = live?.kind === "quiz";
+  p.closed = p.quiz && s.quizClosed === live.version;
+  p.mask = new Set(p.quiz && !p.closed ? live.items.map((i) => i.q.id) : []);
   p.records = s.records.filter(
     (r) => catalog.has(r.questionId) || r.snapshot?.subject === "physics",
   );
@@ -30,17 +88,24 @@ function daily(s) {
         !p.records.some(
           (r) =>
             r.questionId === q.id &&
-            day(r.createdAt) === p.today &&
+            (p.quiz || day(r.createdAt) === p.today) &&
             r.lesson === live.version,
         ),
     );
+  if (p.closed) p.queue = [];
   for (const q of p.queue) {
     const row = p.rows.find((x) => x.id === q.id);
-    Object.assign(row, { reason: q.reason, review: q.review });
+    Object.assign(row, {
+      reason: q.reason,
+      review: q.review,
+      criteria: q.criteria,
+    });
   }
   p.total = live?.items.length || 0;
   p.version = live?.version;
-  p.done = p.total - p.queue.length;
+  p.done = p.closed
+    ? p.records.filter((r) => r.lesson === p.version).length
+    : p.total - p.queue.length;
   p.lessons = lessons;
   delete p.extra;
   return p;
@@ -59,7 +124,7 @@ function feedback(r) {
     secondState: b?.state,
   };
 }
-module.exports = { load, daily, feedback };
+module.exports = { load, daily, feedback, validate, slot };
 if (require.main === module) {
   const [action, arg, expected] = process.argv.slice(2);
   const lock = fs.openSync(file + ".lock", "wx", 0o600);
@@ -75,15 +140,24 @@ if (require.main === module) {
       assert(
         /^\d{4}-\d\d-\d\d$/.test(date) && day(date) === date && date >= day(),
       );
-      assert(
-        input.items.length > 0 &&
-          (input.items.length <= 6 || input.allowExtra === true),
-        "常规训练为六题以内",
-      );
+      validate(input, book);
       const seen = new Set(),
         rows = daily(s).rows;
       const items = input.items.map((x) => {
-        const q = x.q || rows.find((q) => q.id === x.id);
+        const raw = x.q || rows.find((q) => q.id === x.id);
+        if (input.kind === "quiz")
+          assert(raw?.options.length && !raw.id.includes("calc-"));
+        const q = { ...raw, criteria: x.criteria || raw.criteria };
+        for (const k of [
+          "last",
+          "due",
+          "reason",
+          "weak",
+          "failures",
+          "level",
+          "intervals",
+        ])
+          delete q[k];
         assert(q && /^q-[a-z0-9-]+$/.test(q.id) && !seen.has(q.id));
         if (x.q)
           assert(
@@ -148,6 +222,9 @@ if (require.main === module) {
           );
         }
         return {
+          role: x.role,
+          scene: x.scene,
+          model: x.model,
           teaching: x.teaching,
           mode: x.review ? "回头看" : x.mode,
           why: x.why,
@@ -166,7 +243,7 @@ if (require.main === module) {
       });
       version = require("crypto")
         .createHash("sha256")
-        .update(JSON.stringify([date, items]))
+        .update(JSON.stringify([date, input.kind, input.theme, items]))
         .digest("hex")
         .slice(0, 12);
       const entry = (book[date] ??= {});
@@ -174,7 +251,7 @@ if (require.main === module) {
         !entry.live &&
           (!entry.draft || [version, expected].includes(entry.draft.version)),
       );
-      entry.draft = { items, version };
+      entry.draft = { kind: input.kind, theme: input.theme, items, version };
     } else {
       assert.equal(action, "publish");
       date = arg;
