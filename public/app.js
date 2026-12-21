@@ -409,10 +409,12 @@ function home() {
     "</small><h1>" +
     (S.total
       ? S.queue.length
-        ? "今日练习"
+        ? S.carriedFrom && S.done
+          ? "接着练"
+          : "今日练习"
         : S.quiz
           ? "小测已交卷"
-          : "今天的安排已完成"
+          : "这组练习已完成"
       : "今天还没有安排") +
     "</h1><p>" +
     (S.total
@@ -533,16 +535,22 @@ function coach() {
   const past = tab === "past",
     date = (dates[tab] ??= move(S.today, past ? -1 : 0)),
     prev = S.lessons[move(date, -1)],
-    l =
-      S.lessons[date] ||
-      ((prev?.live || prev?.draft)?.kind === "quiz" ? prev : null),
+    sourceDate = !past && date === S.today && S.carriedFrom,
+    carry = sourceDate && S.lessons[sourceDate]?.live,
+    showCarry = carry && !S.lessons[date]?.draft,
+    l = showCarry
+      ? { live: carry, remaining: true }
+      : S.lessons[date] ||
+        ((prev?.live || prev?.draft)?.kind === "quiz" ? prev : null),
     quizVersion = l?.live?.kind === "quiz" ? l.live.version : null,
     list = past
       ? S.records.filter(
           (r) =>
             activeDay(r, date) || (quizVersion && r.lesson === quizVersion),
         )
-      : l?.live?.items || l?.draft?.items || [];
+      : showCarry
+        ? carry.items.filter((i) => S.queue.some((q) => q.id === i.q.id))
+        : l?.live?.items || l?.draft?.items || [];
   const key = "desk." + tab + date;
   let n = Math.min(list.length - 1, Number(localStorage.getItem(key)) || 0);
   const item = list[n],
@@ -568,16 +576,26 @@ function coach() {
     tag(
       (past
         ? "作答"
-        : l?.live
-          ? "已发布"
-          : l?.draft
-            ? "待审阅 · 学生不可见"
-            : "未安排") +
+        : showCarry
+          ? dateLabel(sourceDate) + " 顺延 · 剩余"
+          : l?.live
+            ? "已发布"
+            : l?.draft
+              ? "待审阅 · 学生不可见"
+              : "未安排") +
         "　" +
         list.length +
         " 题",
     ) +
     btn("refresh", "刷新") +
+    (carry
+      ? btn(
+          "preview:" + sourceDate,
+          (showCarry
+            ? "查看原安排"
+            : "学生仍在练 " + dateLabel(sourceDate) + " 的题") + " ›",
+        )
+      : "") +
     (!past
       ? Object.keys(S.lessons)
           .sort()
@@ -588,7 +606,7 @@ function coach() {
       : "") +
     "</div>";
   const batch = l?.live || l?.draft;
-  if (!past && batch?.theme)
+  if (!past && batch?.theme && item)
     html +=
       "<p>" +
       e(batch.theme) +
@@ -712,7 +730,11 @@ function coach() {
   } else
     html +=
       '<div class="blank">' +
-      (past ? "这天没有作答" : "这天还没有安排题目") +
+      (past
+        ? "这天没有作答"
+        : showCarry
+          ? "这组练习已完成"
+          : "这天还没有安排题目") +
       "</div>";
   main.innerHTML = html;
   $("date").onchange = (ev) => {
@@ -1091,7 +1113,7 @@ function draw() {
           ? "自主练习"
           : Q.last === S.today
             ? "同日加练 · 不影响复习日期"
-            : "今日安排已完成 " + S.done + " 题") +
+            : "本组已完成 " + S.done + " 题") +
     '</span></div><div class="columns exercise">' +
     (locked
       ? questions.replace("</article>", prompts + "</article>")

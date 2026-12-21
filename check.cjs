@@ -339,6 +339,51 @@ async function run() {
         q: before.rows.find((y) => y.id === x.id),
       })),
     };
+    const prior = { version: "practice-A", items: live.items.slice(0, 5) };
+    const ongoing = {
+      "2026-12-19": { live: prior },
+      "2026-12-20": {
+        draft: { version: "draft-B", items: live.items.slice(5, 7) },
+      },
+      [quiz.date]: { live },
+    };
+    const writeBook = () =>
+      fs.writeFileSync(tmp + "/data/lessons.json", JSON.stringify(ongoing));
+    writeBook();
+    const fixture = { questions: [], records: [] };
+    const view = (d) => lesson.daily(fixture, d);
+    assert.equal(view("2026-12-21").queue.length, 5);
+    assert.equal(view("2026-12-21").carriedFrom, "2026-12-19");
+    const answer = (i, date, lesson = prior.version) =>
+      fixture.records.push({
+        lesson,
+        questionId: prior.items[i].q.id,
+        createdAt: date + "T11:00:00Z",
+      });
+    answer(0, "2026-12-19");
+    answer(2, "2026-12-20");
+    answer(4, "2026-12-21", "old-version");
+    assert.deepEqual(
+      view("2026-12-25").queue.map((q) => q.id),
+      [1, 3, 4].map((i) => prior.items[i].q.id),
+    );
+    assert.equal(view("2026-12-26").version, live.version);
+    assert.equal(view("2026-12-27").version, live.version);
+    assert.equal(view("2026-12-28").queue.length, 3);
+    for (const i of [1, 3, 4]) answer(i, "2026-12-28");
+    assert.equal(view("2026-12-28").done, 5);
+    assert.equal(view("2026-12-29").total, 0);
+    fixture.records.length = 1;
+    ongoing["2026-12-22"] = {
+      live: { version: "replacement", items: prior.items.slice(0, 1) },
+    };
+    writeBook();
+    assert.equal(view("2026-12-23").queue.length, 1);
+    answer(0, "2026-12-23", "replacement");
+    assert.equal(view("2026-12-24").total, 0);
+    console.log(
+      "PASS whole/partial carry, draft, weekend pause/resume, completion and replacement",
+    );
     fs.writeFileSync(
       tmp + "/data/lessons.json",
       JSON.stringify({ [quiz.date]: { live } }),

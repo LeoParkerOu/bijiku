@@ -9,7 +9,14 @@ function load() {
 const { shift } = require("./plan");
 function slot(lessons, today) {
   const prev = lessons[shift(today, -1)]?.live;
-  return lessons[today]?.live || (prev?.kind === "quiz" ? prev : null);
+  if (lessons[today]?.live) return lessons[today].live;
+  if (prev?.kind === "quiz") return prev;
+  // A quiz pauses practice. A new published practice replaces it, even if already completed.
+  for (const date of Object.keys(lessons).sort().reverse()) {
+    const live = lessons[date].live;
+    if (date < today && live && live.kind !== "quiz") return live;
+  }
+  return null;
 }
 function validate(input, book) {
   const { date, items, kind, theme } = input;
@@ -81,17 +88,13 @@ function daily(s, today = day()) {
   p.records = s.records.filter(
     (r) => catalog.has(r.questionId) || r.snapshot?.subject === "physics",
   );
+  const submitted = p.records.filter(
+    (r) => live && r.lesson === live.version && day(r.createdAt) <= today,
+  );
+  const completed = new Set(submitted.map((r) => r.questionId));
   p.queue = (live?.items || [])
     .map(({ q, mode }) => ({ ...q, reason: mode }))
-    .filter(
-      (q) =>
-        !p.records.some(
-          (r) =>
-            r.questionId === q.id &&
-            (p.quiz || day(r.createdAt) === p.today) &&
-            r.lesson === live.version,
-        ),
-    );
+    .filter((q) => !completed.has(q.id));
   if (p.closed) p.queue = [];
   for (const q of p.queue) {
     const row = p.rows.find((x) => x.id === q.id);
@@ -101,8 +104,17 @@ function daily(s, today = day()) {
       criteria: q.criteria,
     });
   }
-  p.total = live?.items.length || 0;
-  p.version = live?.version;
+  const carried = live && !p.quiz && !lessons[today]?.live;
+  const finishedEarlier =
+    carried &&
+    !p.queue.length &&
+    !submitted.some((r) => day(r.createdAt) === today);
+  p.total = finishedEarlier ? 0 : live?.items.length || 0;
+  if (carried && !finishedEarlier)
+    p.carriedFrom = Object.keys(lessons).find(
+      (date) => lessons[date].live === live,
+    );
+  p.version = finishedEarlier ? undefined : live?.version;
   p.done = p.closed
     ? p.records.filter((r) => r.lesson === p.version).length
     : p.total - p.queue.length;

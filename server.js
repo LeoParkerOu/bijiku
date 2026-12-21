@@ -175,6 +175,7 @@ const server = http.createServer(async (req, res) => {
           done: p.done,
           total: p.total,
           version: p.version,
+          carriedFrom: p.carriedFrom,
           lessons: coach ? p.lessons : undefined,
           rows: coach
             ? p.rows.map((q) => ({ ...q, multi: Array.isArray(q.answer) }))
