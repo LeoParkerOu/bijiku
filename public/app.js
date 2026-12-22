@@ -366,6 +366,7 @@ function extraRecord(r, play) {
           ) +
           (t.evidence
             ? '<details class="ref"><summary>诊断建议' +
+              (t.evidence.repair ? " · " + e(t.evidence.repair) : "") +
               (t.evidence.human ? " · 建议人工看看" : "") +
               "</summary>" +
               section("依据", t.evidence.quote) +
@@ -855,7 +856,9 @@ const type = (q) =>
   q.multi
     ? "多选"
     : q.options.length === 0
-      ? "计算"
+      ? /用字母说出/.test(q.prompt)
+        ? "口述"
+        : "计算"
       : q.options.length === 2
         ? "判断"
         : "单选";

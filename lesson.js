@@ -47,6 +47,33 @@ function validate(input, book) {
     );
     return;
   }
+  if (kind === "theme" && input.intensive === true) {
+    const roles = [
+      "深复习",
+      "深复习",
+      "轻复习",
+      "回头看",
+      "引导",
+      "辨析",
+      "辨析",
+      "方法比较",
+      "迁移",
+    ];
+    assert(
+      theme?.trim() &&
+        items.length === 9 &&
+        items.every(
+          (x, i) =>
+            x.role === roles[i] &&
+            x.scene?.trim() &&
+            x.teaching?.candidates?.length >= 2,
+        ),
+      "强化安排需要三道复习和六道递进题",
+    );
+    assert(new Set(items.map((x) => x.scene.trim())).size === 9);
+    assert(items.slice(0, 4).every((x) => x.from && x.on) && items[3].review);
+    return;
+  }
   assert(items.length > 0 && items.length <= 6, "常规训练为六题以内");
   if (kind === "theme") {
     assert(theme?.trim() && [5, 6].includes(items.length));

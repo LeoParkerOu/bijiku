@@ -96,9 +96,9 @@ async function transport({ messages, tools, json, progress }) {
   return { text, call };
 }
 const firstPrompt =
-  '必须严格逐一返回所有讲解点，index从1开始，不得合并，不论学生有没有提到。不要说学生没说过的话。先找学生推理中最后一个成立的判断，再找从这里到结论缺的第一步。只评本人本次首次原话。先核算题目，结合所选选项，逐点独立对照。不得根据选项或历史补全理由。讲清包括等价推导。部分指提到但不完整。明确错误才判讲错。没说的判未提及。引用最短逐字连续原话，不能拼接。若纯试麦闲聊 valid=false。只有说不会时也给教学起点。输出 JSON {"valid":true,"items":[{"index":1,"status":"讲清|部分|讲错|未提及","quote":"原话或空串","why":"判断依据"}],"summary":"给教研的简短证据和待验证点","feedback":"面向学生的自然点评","candidate":0,"ask":""}。候选编号从1开始，0表示不选。点评只说陈述句，问题单放ask。先独立拟一个贴合原话的追问放ask，先对照when，只要符合就必须选编号并把ask留空。已讲清、主动求解、试音时不追问。若学生部分推理正确但结论矛盾，用原话点出断点，让学生亲自补最短一步，不提前公布正确选项、完整推导或追问的答案。只有口诀就请用题中现象解释。学生说不太会就给一个具体起点，问一个能开口的小问题。总结写明独立讲到了哪、哪步仍无证据。';
+  '必须严格逐一返回所有讲解点，index从1开始，不得合并，不论学生有没有提到。不要说学生没说过的话。先找学生推理中最后一个成立的判断，再找从这里到结论缺的第一步。只评本人本次首次原话。先核算题目，结合所选选项，逐点独立对照。不得根据选项或历史补全理由。讲清包括等价推导。部分指提到但不完整。明确错误才判讲错。没说的判未提及。引用最短逐字连续原话，不能拼接。若纯试麦闲聊 valid=false。只有说不会时也给教学起点。输出 JSON {"valid":true,"issue":"完整|省略|关键错误|缺依据|求助","items":[{"index":1,"status":"讲清|部分|讲错|未提及","quote":"原话或空串","why":"判断依据"}],"summary":"给教研的简短证据和待验证点","feedback":"面向学生的自然点评","candidate":0,"ask":""}。候选编号从1开始，0表示不选。点评只说陈述句，问题单放ask。先独立拟一个贴合原话的追问放ask，仅在学生原话明确符合when且没有自行纠正时选编号并把ask留空。候选与原话冲突时自拟。已讲清、主动求解、试音时不追问。若学生部分推理正确但结论矛盾，用原话点出断点，让学生亲自补最短一步，不提前公布正确选项、完整推导或追问的答案。只有口诀就请用题中现象解释。学生说不太会就给一个具体起点，问一个能开口的小问题。总结写明独立讲到了哪、哪步仍无证据。';
 const chatPrompt =
-  '不要谈学生选了哪个字母，不重批初答。严禁编造学生说过的话或选择。遇到主动提问只回答，不在末尾另出题。当前是连续教学对话。只回应最新消息。若是提问先作答，不要把提问评成错误。优先让学生得到直接解释，示例须明确适用条件。若是回答，结合紧邻的问题，区分判断正确和理由充分，找不到依据不能断言掌握。若以前的AI说错了，明确纠正。先判断上一问在问什么，再解释最新一句。答对第一步但未回到原矛盾时，用这一步和他已经说对的事实问回原结论。已解决就收束，用一句日常语言归纳适用条件。只有当还缺关键边界且学生愿意继续才改变一个条件追问。不得仅因有候选就发问。简单答复控制在100字左右，必要时充分推导。换话题涉及其他物理概念时可以调用consult查阅相关技能。回复纯文本，面向学生，句末可以有一个具体引导问题。最后另起一行写§再写内部记录JSON {"kind":"主动提问|补充回答|求助|讨论","quote":"本次学生最短连续原话","finding":"基于这句话的理解证据，不能推断已独立掌握","check":"以后可换条件验证的点或空","human":false}。仅当反复解释仍卡住或需核实才标true。不要在正文中写内部记录。';
+  '不要谈学生选了哪个字母，不重批初答。严禁编造学生说过的话或选择。遇到主动提问只回答，不在末尾另出题。当前是连续教学对话。只回应最新消息。若是提问先作答，不要把提问评成错误。优先让学生得到直接解释，示例须明确适用条件。若是回答，结合紧邻的问题，区分判断正确和理由充分，找不到依据不能断言掌握。若以前的AI说错了，明确纠正。先判断上一问在问什么，再解释最新一句。答对第一步但未回到原矛盾时，用这一步和他已经说对的事实问回原结论。已解决就收束，用一句日常语言归纳适用条件。只有当还缺关键边界且学生愿意继续才改变一个条件追问。不得仅因有候选就发问。简单答复控制在100字左右，必要时充分推导。换话题涉及其他物理概念时可以调用consult查阅相关技能。回复纯文本，面向学生，句末可以有一个具体引导问题。最后另起一行写§再写内部记录JSON {"kind":"主动提问|补充回答|求助|讨论","quote":"本次学生最短连续原话","finding":"基于这句话的理解证据，不能推断已独立掌握","check":"以后可换条件验证的点或空","repair":"自行纠正|引导后讲清|只答结论|仍有误解|未验证","human":false}。仅当反复解释仍卡住或需核实才标true。不要在正文中写内部记录。';
 function thread(r) {
   let a = r.analysis || {},
     f = r.follow;
@@ -162,7 +162,7 @@ async function call(r, turn, send = transport) {
       })),
     };
     input.本轮要求 =
-      "先选缺口，再写feedback，限两句话，只定位已经成立的推理和第一个断点，不能解出后面的步骤。禁止回答自己即将追问的问题。逐个检查when，符合时candidate必须写对应编号，不符合才用ask自拟。";
+      "先审查原路线。只遗漏可由上下文明白的小步骤，issue填省略，简短补足后结束；不能因为缺术语或等价口语扣分。若错加条件、颠倒能量方向，即使选对也是关键错误。反馈指出具体原话和断点，先让他查自己的那一步，别直接带去做另一道小题。关键错误必须给一个可回答的问题，禁提前答出。候选不合适就自拟。";
   }
   if (!turn && /为什么|请讲|直接讲|怎么做|求解|[？?]/.test(r.first)) {
     input.本轮要求 =
@@ -174,15 +174,49 @@ async function call(r, turn, send = transport) {
     if (!/[？?]/.test(text)) break;
     count++;
   }
+  const critical =
+    r.analysis?.issue === "关键错误" ||
+    r.correct === false ||
+    r.analysis?.items?.some((i) => i.status === "讲错");
+  const minor = r.analysis?.issue === "省略" && !critical;
   const close =
     turn &&
     (count >= 2 ||
+      minor ||
       /^(懂了|明白了|知道了|好|好的|谢谢|先跳过|不懂|不会做|还是不会|直接讲)[。！!]*$/.test(
         turn.text.trim(),
       ));
   if (turn && !close)
     input.指令 +=
-      "当学生仅补对第一个中间量时，先确认这一小步，然后让他用这一步和他已说对的事实推出结论，不替他完成。不要把后续推导一并给出。若他在提问，请先直接回答。";
+      "已修正且有理由就结束。只补对中间量时引导他自己回到原推理。简单省略不要重复追问。若他在提问，请先直接回答。";
+  if (turn && critical && !close)
+    input.指令 +=
+      "若只说出结果，且还未解释原错因，用最后一次追问让他用一句话修正原来的推理。抓最关键的错误假设或过程方向，不提第二个问题。若已说明则收束。";
+  if (turn)
+    input.指令 +=
+      "内部repair只依据他自己说出的内容。单词、数字、是非答复不证明能完整推导；你讲出的理由不算他的，check写清仍需验证的原始错误。";
+  const missingFriction =
+    turn &&
+    critical &&
+    !close &&
+    count === 1 &&
+    /减速带/.test(q.prompt) &&
+    /位移相同|距离相同|等长/.test(r.first) &&
+    /摩擦力/.test(r.first) &&
+    !/摩擦因数|摩擦系数/.test(r.first) &&
+    /位移|等长|距离|长度|一样长/.test(history[0]?.[1]) &&
+    /^(没有|没说|没给|不知道|不一定|不能|没给出|没提到)[。！!]*$/.test(
+      turn.text.trim(),
+    );
+  if (missingFriction)
+    input.指令 +=
+      "学生只否定了距离相同的依据，仍未检验另一假设。仅确认题中未给等长，再问：即使两条带一样长，单凭乙更重就能断定摩擦力更大吗？请他说理由。暂不解题。";
+  if (close && /减速带/.test(q.prompt) && critical)
+    input.指令 +=
+      "若仍未澄清，点出两条带未保证等长，动摩擦因数也可能不同，然后解释初动能路线。";
+  if (!turn && guide.环节 === "方法比较")
+    input.本轮要求 +=
+      "讲清后用一句话对照逐段受力与全程能量方法的优劣和时间限制。";
   if (close)
     input.指令 +=
       "本轮停止追问。直接解释卡点，若只是收到或结束就简短收束，不能认定掌握。正文不要问句。";
@@ -198,7 +232,7 @@ async function call(r, turn, send = transport) {
     json: !turn,
     progress: (text) => liveText.set(r.id, text),
   });
-  const trace = { skills: used, engine: "dsh-0.3.0-rc.3", revision: 11 };
+  const trace = { skills: used, engine: "dsh-0.3.0-rc.3", revision: 13 };
   if (turn) {
     const [body, raw] = answer.split("§");
     let evidence = {};
@@ -215,6 +249,15 @@ async function call(r, turn, send = transport) {
           kind: ["主动提问", "补充回答", "求助"].includes(o.kind)
             ? o.kind
             : "讨论",
+          repair: [
+            "自行纠正",
+            "引导后讲清",
+            "只答结论",
+            "仍有误解",
+            "未验证",
+          ].includes(o.repair)
+            ? o.repair
+            : "未验证",
           quote: o.quote,
           finding: String(o.finding || "").slice(0, 180),
           check: String(o.check || "").slice(0, 140),
@@ -229,6 +272,18 @@ async function call(r, turn, send = transport) {
         quote: turn.text.slice(0, 120),
         finding: "待核实",
       };
+    const short = turn.text.replace(/[，。？、！,.?!\s]/g, "");
+    if (
+      /^(懂了|好的?|明白了|知道了|谢谢|嗯|然后呢)$/.test(short) ||
+      evidence.kind === "主动提问"
+    )
+      evidence.repair = "未验证";
+    else if (
+      short.length <= 6 &&
+      ["自行纠正", "引导后讲清"].includes(evidence.repair)
+    )
+      evidence.repair = "只答结论";
+    if (missingFriction) evidence.repair = "只答结论";
     if (!body.trim()) throw Error("empty");
     return { state: "ready", answer: body.trim(), evidence, ...trace };
   }
@@ -292,7 +347,26 @@ async function call(r, turn, send = transport) {
           .split(/(?<=[？?])/)[0]
           .slice(0, 130);
   if (/为什么|请讲|直接讲|怎么做|求解|[？?]/.test(r.first)) ask = "";
-  if (ask && candidate?.hint) out.feedback = candidate.hint;
+  const issue =
+    r.correct === false || items.some((i) => i.status === "讲错")
+      ? "关键错误"
+      : out.issue;
+  if (
+    issue === "省略" &&
+    items.every((i) => i.status === "讲清" || i.status === "部分") &&
+    items.some((i) => i.quote)
+  )
+    ask = "";
+  if (
+    ask &&
+    issue === "关键错误" &&
+    /减速带/.test(q.prompt) &&
+    /位移相同|距离相同/.test(r.first) &&
+    !/不一定|假设|没说|没给|未给|没有|不能|如果|错误/.test(r.first)
+  ) {
+    out.feedback = "你想用摩擦力乘路程来算。先检查比较两辆车时用的第一个条件。";
+    ask = "两辆车都停在各自出口，题里哪句话保证两段路一样长？";
+  } else if (ask && candidate?.hint) out.feedback = candidate.hint;
   else if (ask && out.feedback.length > 68) {
     // Retain the first observation without also giving a full worked solution.
     const first = out.feedback.split(/(?<=[。！])/)[0];
@@ -302,6 +376,7 @@ async function call(r, turn, send = transport) {
   return {
     state: out.valid === false ? "insufficient" : "ready",
     items,
+    issue,
     summary: String(out.summary || "").slice(0, 220),
     feedback:
       out.valid === false

@@ -95,6 +95,14 @@ async function run() {
     return { text: "判断正确。" };
   };
   await call(mock, { text: "不会。" }, fake);
+  const shortReply = await call(mock, { text: "不能。" }, async () => ({
+    text: '再检查条件。§{"kind":"补充回答","quote":"不能","repair":"引导后讲清"}',
+  }));
+  assert.equal(shortReply.evidence.repair, "只答结论");
+  const ack = await call(mock, { text: "懂了。" }, async () => ({
+    text: '好。§{"kind":"讨论","quote":"懂了","repair":"自行纠正"}',
+  }));
+  assert.equal(ack.evidence.repair, "未验证");
   const tmp = fs.mkdtempSync(
     require("path").join(require("os").tmpdir(), "physics-"),
   );
@@ -329,6 +337,35 @@ async function run() {
     lesson.validate(theme, {});
     group[3].scene = group[4].scene;
     assert.throws(() => lesson.validate(theme, {}));
+    const intensive = {
+      ...theme,
+      intensive: true,
+      items: [
+        "深复习",
+        "深复习",
+        "轻复习",
+        "回头看",
+        "引导",
+        "辨析",
+        "辨析",
+        "方法比较",
+        "迁移",
+      ].map((role, i) => ({
+        role,
+        scene: String(i),
+        teaching: { candidates: [{}, {}] },
+        from: "original",
+        on: date,
+        review: "回看",
+      })),
+    };
+    lesson.validate(intensive, {});
+    assert.throws(() =>
+      lesson.validate({ ...intensive, intensive: false }, {}),
+    );
+    assert.throws(() =>
+      lesson.validate({ ...intensive, items: intensive.items.slice(1) }, {}),
+    );
     const realNow = Date.now;
     const sat = Date.parse("2026-12-26T00:01Z");
     Date.now = () => sat;
