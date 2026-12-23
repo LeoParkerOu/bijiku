@@ -74,6 +74,32 @@ function validate(input, book) {
     assert(items.slice(0, 4).every((x) => x.from && x.on) && items[3].review);
     return;
   }
+  if (kind === "theme" && items.length === 7) {
+    const roles = [
+      "轻复习",
+      "深复习",
+      "引导",
+      "辨析",
+      "辨析",
+      "回头看",
+      "迁移",
+    ];
+    assert(
+      theme?.trim() &&
+        items.every(
+          (x, i) =>
+            x.role === roles[i] &&
+            x.scene?.trim() &&
+            x.teaching?.candidates?.length >= 2,
+        ),
+    );
+    assert(
+      new Set(items.map((x) => x.scene.trim())).size === 7 &&
+        items[5].review &&
+        items[5].from,
+    );
+    return;
+  }
   assert(items.length > 0 && items.length <= 6, "常规训练为六题以内");
   if (kind === "theme") {
     assert(theme?.trim() && [5, 6].includes(items.length));

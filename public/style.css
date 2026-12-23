@@ -1753,7 +1753,7 @@ body[data-page="coach"] main {
     display: grid;
     grid-template-columns: 100%;
     grid-template-rows:
-      minmax(35px, min(var(--split), calc(100% - 218px)))
+      minmax(35px, min(var(--split), calc(100% - 310px)))
       minmax(0, 1fr);
     gap: 0;
   }
@@ -1827,4 +1827,44 @@ body[data-page="coach"] main {
 }
 .handle.adjusted span {
   display: none;
+}
+
+.opt i {
+  flex-shrink: 0;
+  font-weight: 600;
+  font-size: 13px;
+}
+.opt.right:disabled,
+.opt.wrong:disabled {
+  opacity: 1;
+}
+.opt.right,
+.verdict.pass {
+  background: #e4f4eb;
+  color: #146340;
+}
+.opt.wrong,
+.verdict.fail {
+  background: #ffebe5;
+  color: #a82c17;
+}
+.verdict {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.conversation .back {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+@media (max-width: 380px) {
+  .verdict {
+    font-size: 12px;
+    padding: 3px 5px;
+  }
+  .opt {
+    gap: 9px;
+  }
 }

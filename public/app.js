@@ -193,7 +193,7 @@ function messages(a) {
       D.first || D.sel.join("、"),
       true,
       (D.first ? "首次讲解" : "我的选择") +
-        (a.state === "ready" && !a.ask && a.correct != null
+        (a.correct != null
           ? a.correct
             ? " · 选择正确"
             : " · 错选或漏选"
@@ -281,7 +281,7 @@ function setupChat() {
         Math.max(265, (visualViewport?.height || innerHeight) - 74) + "px";
   }
   function size(n) {
-    zoom = Math.min(68, Math.max(10, n));
+    zoom = Math.min(56, Math.max(10, n));
     area.style.setProperty("--split", zoom + "%");
   }
   height();
@@ -308,7 +308,7 @@ function setupChat() {
   };
   bar.onclick = () => {
     bar.classList.add("adjusted");
-    if (!drag) size(zoom < 20 ? 35 : zoom < 45 ? 65 : 10);
+    if (!drag) size(zoom < 20 ? 35 : zoom < 45 ? 55 : 10);
     drag = false;
   };
   const saved = JSON.parse(sessionStorage.getItem("chat." + D.id) || "null");
@@ -1022,13 +1022,55 @@ function openQ(id, old, replace = false) {
   show("study");
   draw();
 }
+function verdict() {
+  if (!Q.options.length || result.correct == null || !D.sel.length)
+    return "题目讨论";
+  const answers = [result.answer].flat();
+  const letters = (set) =>
+    Q.options
+      .map((o, i) => (set.includes(o) ? String.fromCharCode(65 + i) : ""))
+      .join("");
+  const ok = result.correct,
+    miss = D.sel.every((o) => answers.includes(o));
+  const label = ok ? "✓ 选对了" : miss ? "漏选" : "× 选错了";
+  return (
+    '<strong role="status" class="verdict ' +
+    (ok ? "pass" : "fail") +
+    '">' +
+    label +
+    " · " +
+    (ok
+      ? letters(answers)
+      : "你选 " + letters(D.sel) + "，正确 " + letters(answers)) +
+    "</strong>"
+  );
+}
 function draw() {
   let locked = !!result,
     preview = S.coach;
   const choices = Q.options
     .map((o, i) => {
       const picked = D.sel.includes(o),
-        selectedClass = picked ? "chosen" : "";
+        graded = locked && result.correct != null && D.sel.length > 0,
+        right = graded && [result.answer].flat().includes(o),
+        selectedClass = right
+          ? "right"
+          : picked
+            ? graded
+              ? "wrong"
+              : "chosen"
+            : "",
+        mark = right
+          ? picked
+            ? "✓ 正确"
+            : Q.multi
+              ? "漏选"
+              : "✓ 正确答案"
+          : picked
+            ? graded
+              ? "× 你选的"
+              : "已选"
+            : "";
       return (
         '<button data-a="opt:' +
         i +
@@ -1043,7 +1085,7 @@ function draw() {
         "</b><span>" +
         e(o) +
         "</span><i>" +
-        (picked ? "✓" : "") +
+        mark +
         "</i></button>"
       );
     })
@@ -1109,7 +1151,7 @@ function draw() {
     ) +
     "<span>" +
     (locked
-      ? "题目讨论"
+      ? verdict()
       : preview
         ? "预览 · 不计成绩"
         : !S.queue.some((x) => x.id === Q.id)
@@ -1380,7 +1422,7 @@ async function act(a) {
       const on = D.sel.includes(Q.options[i]);
       el.classList.toggle("chosen", on);
       el.setAttribute("aria-pressed", on);
-      el.querySelector("i").textContent = on ? "✓" : "";
+      el.querySelector("i").textContent = on ? "已选" : "";
     });
     document.querySelectorAll(".feel button").forEach((el) => {
       let on = el.textContent === D.confidence;

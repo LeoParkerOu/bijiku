@@ -253,11 +253,16 @@ async function run() {
     await p.fill("#talk", "测试一下");
     await click("send");
     await p.waitForSelector('#status:has-text("试麦")');
+    await click("opt:0");
+    assert.equal(await p.locator(".chosen i").innerText(), "已选");
     sample.feedback = "注意动能看速率";
     sample.ask = "动能公式中哪一个量变了？";
     await p.fill("#talk", example);
     await click("send");
     await p.waitForSelector('#personal:has-text("注意动能")');
+    assert((await p.innerText(".verdict.fail")).includes("你选 A，正确 B"));
+    assert.equal(await p.innerText(".opt.wrong i"), "× 你选的");
+    assert.equal(await p.innerText(".opt.right i"), "✓ 正确答案");
     const oldHeight = await p
       .locator("article")
       .evaluate((n) => n.clientHeight);
