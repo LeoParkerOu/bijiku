@@ -103,6 +103,19 @@ async function run() {
     text: '好。§{"kind":"讨论","quote":"懂了","repair":"自行纠正"}',
   }));
   assert.equal(ack.evidence.repair, "未验证");
+  const first = await call(
+    { ...mock, first: "变量太多，无法确定。", correct: true },
+    null,
+    async () => ({
+      text: JSON.stringify({
+        valid: true,
+        items: q.criteria.map((_, i) => ({ index: i + 1, status: "未提及" })),
+        feedback: "直接公布解析",
+      }),
+    }),
+  );
+  assert.match(first.ask, /缺少/);
+  assert(!first.feedback.includes("解析"));
   const tmp = fs.mkdtempSync(
     require("path").join(require("os").tmpdir(), "physics-"),
   );
@@ -371,6 +384,22 @@ async function run() {
     assert.throws(() =>
       lesson.validate({ ...intensive, items: intensive.items.slice(1) }, {}),
     );
+    const probe = {
+      kind: "probe",
+      date,
+      theme: "摸底",
+      items: Array.from({ length: 9 }, (_, i) => ({
+        role: String(Math.floor(i / 3)),
+        q: { criteria: [{}, {}] },
+        teaching: {
+          diagnostic: true,
+          candidates: [{ point: 1 }, { point: 2 }],
+        },
+      })),
+    };
+    lesson.validate(probe, {});
+    probe.items[5].role = "2";
+    assert.throws(() => lesson.validate(probe, {}));
     const realNow = Date.now;
     const sat = Date.parse("2026-12-26T00:01Z");
     Date.now = () => sat;

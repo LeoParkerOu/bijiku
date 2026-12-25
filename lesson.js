@@ -25,6 +25,24 @@ function validate(input, book) {
       book[shift(date, -1)]?.draft?.kind !== "quiz",
     "前一天有周末小测",
   );
+  if (kind === "probe") {
+    assert(theme?.trim() && items.length === 9, "课前摸底共九题");
+    const roles = items.filter((x, i) => i % 3 === 0).map((x) => x.role);
+    assert(new Set(roles).size === 3 && roles.every((x) => x?.trim()));
+    assert(
+      items.every(
+        (x, i) =>
+          x.role === roles[Math.floor(i / 3)] &&
+          x.teaching?.diagnostic === true &&
+          x.q?.criteria?.length === 2 &&
+          x.q.criteria.every((_, j) =>
+            x.teaching.candidates.some((c) => c.point === j + 1),
+          ),
+      ),
+      "三组各三题，每个验证点都有追问",
+    );
+    return;
+  }
   if (kind === "quiz") {
     assert(
       date >= "2026-12-26" && new Date(date).getUTCDay() === 6,

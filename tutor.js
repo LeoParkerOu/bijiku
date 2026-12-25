@@ -17,6 +17,8 @@ function teaching(q, version) {
       ?.live?.items.find((x) => x.q.id === q.id);
   const assignments = { ...ref, ...entry?.teaching };
   return {
+    摸底: assignments.diagnostic,
+    选讲: assignments.optional,
     环节: entry?.role,
     迁移检验: entry?.next,
     基础: p.general || "高三力学，训练从条件出发独立推理。",
@@ -223,6 +225,17 @@ async function call(r, turn, send = transport) {
   if (r.kind === "小测")
     input.场合 =
       "已交卷的混合辨析。首次理由可以简略，不要把未要求的讲解细节当成错误。";
+  if (!turn)
+    input.本轮要求 +=
+      "关键依据缺失不是普通省略。只说变量太多、根据题意、背口诀或仅报选项，必须追问具体所缺条件、能推断的量或依据，不得直接讲答案。先判断学生的式子是否等价，功可以与能量增量数值相等，区分措辞和重复计入。符号或转写含糊先确认。";
+  if (guide.摸底) {
+    if (!turn)
+      input.本轮要求 +=
+        "这是课前摸底。先记录他自主选了哪种方法，哪一步无证据。先问依据，禁止反馈中先给公式或答案。已讲清不问。主动求解、不懂时直接解释。";
+    else
+      input.指令 +=
+        "这是课前摸底。若他明确不知道或再次答不出，立即把原先的缺口讲清楚，不连续套问。说明时核对正负号和单位，不能同时肯定与否定他的答案。区分仅跟随和自行解释。";
+  }
   const { answer, used } = await run({
     system: turn ? chatPrompt : firstPrompt,
     input,
@@ -232,7 +245,7 @@ async function call(r, turn, send = transport) {
     json: !turn,
     progress: (text) => liveText.set(r.id, text),
   });
-  const trace = { skills: used, engine: "dsh-0.3.0-rc.3", revision: 13 };
+  const trace = { skills: used, engine: "dsh-0.3.0-rc.3", revision: 14 };
   if (turn) {
     const [body, raw] = answer.split("§");
     let evidence = {};
@@ -371,6 +384,47 @@ async function call(r, turn, send = transport) {
     // Retain the first observation without also giving a full worked solution.
     const first = out.feedback.split(/(?<=[。！])/)[0];
     if (first.length >= 9 && first.length <= 68) out.feedback = first;
+  }
+  const missing = items.findIndex((i) => i.status === "讲错");
+  const gap =
+    missing >= 0
+      ? missing
+      : items.findIndex(
+          (i, j) => i.status !== "讲清" && !guide.选讲?.includes(j + 1),
+        );
+  const emptyReason =
+    /^(根据题目所解|根据题意|变量太多(无法确定)?|无法确定|条件不足|选?[A-D]+)$/.test(
+      r.first.replace(/[，。！、,.\s]/g, ""),
+    );
+  const wantsHelp =
+    /为什么|怎么|请讲|直接讲|求解|不懂|不会|不知道|没思路|[?？]/.test(r.first);
+  if (out.valid !== false && !wantsHelp && r.kind !== "小测") {
+    if (
+      guide.摸底 &&
+      guide.选讲 &&
+      gap < 0 &&
+      !emptyReason &&
+      r.correct !== false
+    ) {
+      ask = "";
+      out.feedback =
+        "你已经说明了想研究的问题、采用的依据和能得到的结果。其他角度可以留到讨论时再试。";
+    } else if (guide.摸底 && (gap >= 0 || r.correct === false || emptyReason)) {
+      const point = gap >= 0 ? gap : 0;
+      const branch = guide.候选?.find((c) => c.point === point + 1);
+      ask = branch?.question || items[point].prompt;
+      out.feedback =
+        items[point].status === "讲错"
+          ? "先检查你说的“" + items[point].quote + "”这一步。"
+          : r.correct === false
+            ? "先核对你作判断的依据。"
+            : "还差一步，讲讲你的判断依据。";
+    } else if (emptyReason || (!ask && issue === "缺依据" && gap >= 0)) {
+      ask = /变量太多|条件不足|无法确定/.test(r.first)
+        ? "具体缺少哪条能帮你作判断的条件？"
+        : items[Math.max(gap, 0)].prompt;
+      out.feedback = "先说说你是怎么判断的。";
+    }
   }
   if (out.valid !== false && !out.feedback?.trim()) throw Error("feedback");
   return {

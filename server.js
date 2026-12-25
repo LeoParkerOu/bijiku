@@ -160,13 +160,20 @@ const server = http.createServer(async (req, res) => {
                 quiz: true,
                 reason: "独立判断",
               }
-            : current?.kind === "theme" && p.queue.some((x) => x.id === q.id)
+            : current?.kind === "probe" && p.queue.some((x) => x.id === q.id)
               ? {
                   ...clean(q),
                   topic: "力学",
-                  reason: q.review ? "回头看" : "练习",
+                  reason: "独立讲解",
+                  position: current.items.findIndex((x) => x.q.id === q.id) + 1,
                 }
-              : clean(q);
+              : current?.kind === "theme" && p.queue.some((x) => x.id === q.id)
+                ? {
+                    ...clean(q),
+                    topic: "力学",
+                    reason: q.review ? "回头看" : "练习",
+                  }
+                : clean(q);
         return json({
           quiz: p.quiz,
           closed: p.closed,

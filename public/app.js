@@ -426,7 +426,17 @@ function home() {
         " 题"
       : "想先练一题，可以从题库自由选择。") +
     "</p>" +
-    S.queue.map(row).join("") +
+    S.queue
+      .map((q, i) => {
+        const group = Math.ceil(q.position / 3);
+        return (
+          (q.position &&
+          (!i || group !== Math.ceil(S.queue[i - 1].position / 3))
+            ? "<h3>第 " + group + " 组</h3>"
+            : "") + row(q, i)
+        );
+      })
+      .join("") +
     (!S.queue.length ? btn("bank", "打开题库 " + arrow, "primary") : "") +
     "</section><aside><figure>" +
     cradle() +
@@ -856,7 +866,7 @@ const type = (q) =>
   q.multi
     ? "多选"
     : q.options.length === 0
-      ? /用字母说出/.test(q.prompt)
+      ? /用字母说出|三个 100 J|这趟运动/.test(q.prompt)
         ? "口述"
         : "计算"
       : q.options.length === 2
@@ -875,7 +885,7 @@ function row(q, i) {
   return btn(
     "q:" + q.id,
     "<i>" +
-      pad(i + 1) +
+      pad(q.position || i + 1) +
       "</i><span><b>" +
       e(q.title.replace("摩擦力方向：", "")) +
       "</b><small>" +
