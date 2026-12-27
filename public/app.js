@@ -542,7 +542,7 @@ function coach() {
   document.title = "知轨物理 · 阅题工作台";
   nav.innerHTML =
     btn("desk:past", "昨日作答", tab === "past" ? "active" : "") +
-    btn("desk:plan", "今日推题", tab === "plan" ? "active" : "");
+    btn("desk:plan", "今日推题", tab === "plan" ? "active" : "") + btn("journal","学习记录");
   const past = tab === "past",
     date = (dates[tab] ??= move(S.today, past ? -1 : 0)),
     prev = S.lessons[move(date, -1)],
@@ -852,6 +852,7 @@ function show(page) {
           ["home", "今天"],
           ["bank", "题库"],
           ["progress", "复习"],
+          ["journal", "记录"],
         ]
   )
     .map(([k, t]) => btn(k, t, k === page ? "active" : ""))
@@ -1280,6 +1281,7 @@ function audio() {
   });
 }
 async function act(a) {
+  if(a==="journal") return location.assign("/journal.html");
   let [k, v] = a.split(":");
   $("toast").textContent = "";
   if (k === "back") {

@@ -124,6 +124,7 @@ async function run() {
     "plan.js",
     "analysis.js",
     "server.js",
+    "journal.js",
     "lesson.js",
     "tutor.js",
     "branches.json",
@@ -476,7 +477,7 @@ async function run() {
     };
     await answerOne();
     await p.waitForFunction(() =>
-      document.body.innerText.includes("已完成 1 题"),
+      fetch("/api/state").then(r=>r.json()).then(s=>s.done===1 && s.queue.length===14),
     );
     Date.now = () => sat + 86400000;
     await p.reload();

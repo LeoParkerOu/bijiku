@@ -64,6 +64,65 @@ function expire() {
 }
 const access = JSON.parse(fs.readFileSync(path.join(data, "access.json")));
 const hash = (x) => crypto.createHash("sha256").update(x).digest("hex");
+async function transcribe(buf, journal = false) {
+  const id = crypto.randomUUID();
+  const tin = "/tmp/asr-" + id + ".in";
+  const tout = "/tmp/asr-" + id + ".wav";
+  fs.writeFileSync(tin, buf);
+  try {
+    await new Promise((ok, no) =>
+      execFile(
+        "ffmpeg",
+        [
+          "-y",
+          ...(journal
+            ? [
+                "-protocol_whitelist",
+                "file",
+                "-format_whitelist",
+                "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,ogg",
+              ]
+            : []),
+          "-i",
+          tin,
+          ...(journal ? ["-t", "185", "-vn"] : []),
+          "-ar",
+          "16000",
+          "-ac",
+          "1",
+          "-c:a",
+          "pcm_s16le",
+          tout,
+        ],
+        { timeout: 120000 },
+        (e) => (e ? no(e) : ok()),
+      ),
+    );
+    const fd = new FormData();
+    fd.append(
+      "file",
+      new Blob([fs.readFileSync(tout)], { type: "audio/wav" }),
+      "a.wav",
+    );
+    const r = await fetch("https://api.deepseek.com/v1/tools/asr", {
+      signal: AbortSignal.timeout(45000),
+      method: "POST",
+      headers: { Authorization: "Bearer " + process.env.DEEPSEEK_API_KEY },
+      body: fd,
+    });
+    const j = await r.json();
+    if (!r.ok)
+      throw new Error((j.error && j.error.message) || "ASR " + r.status);
+    return { text: j.text || "", duration_ms: j.duration_ms || 0 };
+  } finally {
+    try {
+      fs.unlinkSync(tin);
+    } catch (_) {}
+    try {
+      fs.unlinkSync(tout);
+    } catch (_) {}
+  }
+}
 const server = http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, "http://x");
@@ -71,7 +130,7 @@ const server = http.createServer(async (req, res) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+      "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'",
     );
     const json = (v, status = 200) => {
       res.writeHead(status, { "Content-Type": "application/json" });
@@ -97,6 +156,15 @@ const server = http.createServer(async (req, res) => {
       if (!cookie || ![access.student, access.coach].includes(cookie))
         return json({}, 401);
       const coach = cookie === access.coach;
+      if (u.pathname.startsWith("/api/journal/"))
+        return await require("./journal")({
+          req,
+          res,
+          u,
+          coach,
+          json,
+          transcribe,
+        });
       if (post && u.pathname === "/api/logout") {
         res.setHeader("Set-Cookie", "lab=; Secure; Path=/; Max-Age=0");
         return json({});
@@ -548,67 +616,24 @@ const server = http.createServer(async (req, res) => {
     }
     if (u.pathname === "/api/asr" && req.method === "POST") {
       const buf = await body(req);
-      const id = crypto.randomUUID();
-      const tin = "/tmp/asr-" + id + ".in";
-      const tout = "/tmp/asr-" + id + ".wav";
-      fs.writeFileSync(tin, buf);
       try {
-        await new Promise((ok, no) =>
-          execFile(
-            "ffmpeg",
-            [
-              "-y",
-              "-i",
-              tin,
-              "-ar",
-              "16000",
-              "-ac",
-              "1",
-              "-c:a",
-              "pcm_s16le",
-              tout,
-            ],
-            { timeout: 120000 },
-            (e) => (e ? no(e) : ok()),
-          ),
-        );
-        const fd = new FormData();
-        fd.append(
-          "file",
-          new Blob([fs.readFileSync(tout)], { type: "audio/wav" }),
-          "a.wav",
-        );
-        const r = await fetch("https://api.deepseek.com/v1/tools/asr", {
-          signal: AbortSignal.timeout(45000),
-          method: "POST",
-          headers: { Authorization: "Bearer " + process.env.DEEPSEEK_API_KEY },
-          body: fd,
-        });
-        const j = await r.json();
-        if (!r.ok)
-          throw new Error((j.error && j.error.message) || "ASR " + r.status);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        return res.end(
-          JSON.stringify({
-            text: j.text || "",
-            duration_ms: j.duration_ms || 0,
-          }),
-        );
-      } catch (e) {
-        res.writeHead(500, { "Content-Type": "application/json" });
-        return res.end(JSON.stringify({ error: "转写失败" }));
-      } finally {
-        try {
-          fs.unlinkSync(tin);
-        } catch (_) {}
-        try {
-          fs.unlinkSync(tout);
-        } catch (_) {}
+        return json(await transcribe(buf));
+      } catch {
+        return json({ error: "转写失败" }, 500);
       }
     }
     let f = u.pathname === "/" ? "/index.html" : u.pathname,
       p = path.normalize(path.join(pub, f));
-    if (!["/index.html", "/app.js", "/style.css"].includes(f)) {
+    if (
+      ![
+        "/index.html",
+        "/app.js",
+        "/style.css",
+        "/journal.html",
+        "/journal.js",
+        "/journal.css",
+      ].includes(f)
+    ) {
       res.writeHead(403);
       return res.end();
     }
