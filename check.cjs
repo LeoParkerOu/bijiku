@@ -116,6 +116,31 @@ async function run() {
   );
   assert.match(first.ask, /缺少/);
   assert(!first.feedback.includes("解析"));
+  for (const strategy of ["dynamics", "energy"]) {
+    const teaching = {
+      策略: strategy,
+      摸底: strategy === "energy",
+      候选: [
+        { point: 1, question: "这一步的依据是什么？", cue: "先核对这一步。" },
+      ],
+    };
+    const r = { ...mock, first: "条件不足", teaching, correct: true };
+    const review = await call(r, null, async () => ({
+      text: JSON.stringify({
+        valid: true,
+        issue: "完整",
+        feedback: "模拟误判",
+        items: q.criteria.map((_, i) => ({
+          index: i + 1,
+          quote: r.first,
+          status: "讲清",
+        })),
+      }),
+    }));
+    assert.equal(review.issue, "缺依据");
+    assert.equal(review.ask, teaching.候选[0].question);
+    assert(!review.items.some((x) => x.status === "讲清"));
+  }
   const tmp = fs.mkdtempSync(
     require("path").join(require("os").tmpdir(), "physics-"),
   );
@@ -401,7 +426,13 @@ async function run() {
     lesson.validate(probe, {});
     probe.items[5].role = "2";
     assert.throws(() => lesson.validate(probe, {}));
-    const realNow = Date.now;
+    // Freeze new Date() as well as Date.now() for the historical weekend fixture.
+    const realDate = Date;
+    global.Date = class extends realDate {
+      constructor(...args) {
+        super(...(args.length ? args : [Date.now()]));
+      }
+    };
     const sat = Date.parse("2026-12-26T00:01Z");
     Date.now = () => sat;
     const live = {
@@ -477,7 +508,9 @@ async function run() {
     };
     await answerOne();
     await p.waitForFunction(() =>
-      fetch("/api/state").then(r=>r.json()).then(s=>s.done===1 && s.queue.length===14),
+      fetch("/api/state")
+        .then((r) => r.json())
+        .then((s) => s.done === 1 && s.queue.length === 14),
     );
     Date.now = () => sat + 86400000;
     await p.reload();
@@ -556,7 +589,7 @@ async function run() {
     };
     await more(1, 15);
     await more(2, 3);
-    Date.now = realNow;
+    global.Date = realDate;
     assert.deepEqual(errors, []);
     console.log(
       "PASS review/transfer validation, quiz dates, resume, sealed feedback, early finish and release",

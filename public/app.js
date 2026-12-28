@@ -428,10 +428,10 @@ function home() {
     "</p>" +
     S.queue
       .map((q, i) => {
-        const group = Math.ceil(q.position / 3);
+        const group = q.group || Math.ceil(q.position / 3);
         return (
           (q.position &&
-          (!i || group !== Math.ceil(S.queue[i - 1].position / 3))
+          (!i || group !== (S.queue[i - 1].group || Math.ceil(S.queue[i - 1].position / 3)))
             ? "<h3>第 " + group + " 组</h3>"
             : "") + row(q, i)
         );

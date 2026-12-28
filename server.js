@@ -228,12 +228,19 @@ const server = http.createServer(async (req, res) => {
                 quiz: true,
                 reason: "独立判断",
               }
-            : current?.kind === "probe" && p.queue.some((x) => x.id === q.id)
+            : ["bridge", "probe"].includes(current?.kind) &&
+                p.queue.some((x) => x.id === q.id)
               ? {
                   ...clean(q),
                   topic: "力学",
                   reason: "独立讲解",
                   position: current.items.findIndex((x) => x.q.id === q.id) + 1,
+                  group:
+                    current.kind === "bridge"
+                      ? current.items.slice(0, 3).some((x) => x.q.id === q.id)
+                        ? 1
+                        : 2
+                      : undefined,
                 }
               : current?.kind === "theme" && p.queue.some((x) => x.id === q.id)
                 ? {

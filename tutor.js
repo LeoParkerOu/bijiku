@@ -17,6 +17,7 @@ function teaching(q, version) {
       ?.live?.items.find((x) => x.q.id === q.id);
   const assignments = { ...ref, ...entry?.teaching };
   return {
+    策略: assignments.strategy,
     摸底: assignments.diagnostic,
     选讲: assignments.optional,
     环节: entry?.role,
@@ -236,6 +237,20 @@ async function call(r, turn, send = transport) {
       input.指令 +=
         "这是课前摸底。若他明确不知道或再次答不出，立即把原先的缺口讲清楚，不连续套问。说明时核对正负号和单位，不能同时肯定与否定他的答案。区分仅跟随和自行解释。";
   }
+  if (guide.策略) {
+    const focus =
+      guide.策略 === "dynamics"
+        ? "按他自己的顺序检查研究对象、选择依据、力的归属与方向、运动变化。切换对象时能否说清哪个力作用在谁身上？允许等价方法和可推知的省略，不强制念术语。数值正确却无法辨认研究对象、只报结果、只说条件不足均属缺依据。无法确定时须说出缺失量或举有效反例。"
+        : "辨别做功的力、对象、所取过程及始末能量去向。数值正确却只背公式、未解释转移方向或漏计重复经过的一段，不能算讲清。只检查本题所需的关系，接受不同的系统选择。涉及功必须明确正负，不能把减少量写成正功。摩擦生热是机械能转为内能，不代表能量离开系统。若仅有次要省略，一句话补足。";
+    if (turn)
+      input.指令 +=
+        focus +
+        "原话和后续解释分开记录。学生已解释原理则结束，仍卡住就示范关键步骤。";
+    else
+      input.本轮要求 +=
+        focus +
+        "summary记录他自己已经做到了哪一步、还缺什么。每个讲解点只引用他本人原话。确实缺关键依据才追问一个最小步骤，不把正确答案写进反馈。若学生明确求助则直接解答。";
+  }
   const { answer, used } = await run({
     system: turn ? chatPrompt : firstPrompt,
     input,
@@ -360,7 +375,7 @@ async function call(r, turn, send = transport) {
           .split(/(?<=[？?])/)[0]
           .slice(0, 130);
   if (/为什么|请讲|直接讲|怎么做|求解|[？?]/.test(r.first)) ask = "";
-  const issue =
+  let issue =
     r.correct === false || items.some((i) => i.status === "讲错")
       ? "关键错误"
       : out.issue;
@@ -398,7 +413,52 @@ async function call(r, turn, send = transport) {
     );
   const wantsHelp =
     /为什么|怎么|请讲|直接讲|求解|不懂|不会|不知道|没思路|[?？]/.test(r.first);
-  if (out.valid !== false && !wantsHelp && r.kind !== "小测") {
+  if (
+    guide.策略 &&
+    out.valid !== false &&
+    !/为什么|请讲|直接讲|怎么做|求解|不懂|不会做|没思路|[?？]/.test(r.first) &&
+    issue !== "求助"
+  ) {
+    const omission =
+      issue === "省略" &&
+      items.every((x) => ["讲清", "部分"].includes(x.status)) &&
+      items.some((x) => x.quote);
+    if (emptyReason) {
+      issue = r.correct === false ? "关键错误" : "缺依据";
+      const point =
+        /条件不足|无法确定|变量太多/.test(r.first) &&
+        items.some((x) => x.skill === "判断边界")
+          ? items.findIndex((x) => x.skill === "判断边界")
+          : Math.max(0, gap);
+      const target = guide.候选?.find((c) => c.point === point + 1);
+      ask = target?.question || items[point].prompt;
+      out.feedback = target?.cue || "还需要说明你判断的依据。";
+      for (const x of items)
+        if (x.status === "讲清") {
+          x.status = "部分";
+          x.why = "只给出结论，依据未说明";
+        }
+    } else if (gap >= 0 && !omission) {
+      const branch = guide.候选?.find((c) => c.point === gap + 1);
+      if (issue !== "关键错误") issue = "缺依据";
+      if (
+        guide.策略 === "energy" ||
+        !ask ||
+        (candidate && candidate.point !== gap + 1)
+      ) {
+        ask = branch?.question || items[gap].prompt;
+        out.feedback =
+          missing >= 0
+            ? "再检查一下你说的“" + items[gap].quote + "”。"
+            : branch?.cue || "这一步还缺少判断依据。";
+      }
+    } else if (omission || (gap < 0 && r.correct !== false)) ask = "";
+  } else if (
+    !guide.策略 &&
+    out.valid !== false &&
+    !wantsHelp &&
+    r.kind !== "小测"
+  ) {
     if (
       guide.摸底 &&
       guide.选讲 &&
@@ -486,7 +546,10 @@ function start(read, write, plan) {
               : res.state === "ready" &&
                   res.items.every((c) => c.status === "讲清") &&
                   !res.ask &&
-                  target.correct === true &&
+                  (target.correct === true ||
+                    (target.teaching?.策略 &&
+                      !target.snapshot.options.length &&
+                      res.issue === "完整")) &&
                   target.confidence === "确定"
                 ? "独立"
                 : "再练";

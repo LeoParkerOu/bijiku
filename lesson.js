@@ -25,6 +25,26 @@ function validate(input, book) {
       book[shift(date, -1)]?.draft?.kind !== "quiz",
     "前一天有周末小测",
   );
+  if (kind === "bridge") {
+    assert(theme?.trim() && items.length === 7, "动力学巩固三题，能量摸底四题");
+    assert(new Set(items.map((x) => x.scene?.trim())).size === 7);
+    items.forEach((x, i) => {
+      const energy = i >= 3,
+        t = x.teaching;
+      assert(
+        x.scene?.trim() && x.role === (energy ? "能量摸底" : "动力学巩固"),
+      );
+      assert(
+        t?.strategy === (energy ? "energy" : "dynamics") &&
+          t.diagnostic === energy,
+      );
+      assert(
+        x.q?.criteria?.length === 2 &&
+          [1, 2].every((point) => t.candidates.some((c) => c.point === point)),
+      );
+    });
+    return;
+  }
   if (kind === "probe") {
     assert(theme?.trim() && items.length === 9, "课前摸底共九题");
     const roles = items.filter((x, i) => i % 3 === 0).map((x) => x.role);
