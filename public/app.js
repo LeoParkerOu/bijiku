@@ -1545,6 +1545,51 @@ function diagram(id) {
       'l-7-4m7 4-7 4" fill="none"/></g>'
     );
   }
+  if (/^q-bridge1229-[1-7]$/.test(id)) {
+    const line = (d, color="#35425a", width=1.6) =>
+      `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round"/>`;
+    const label = (x,y,t,c="#162544") =>
+      `<text x="${x}" y="${y}" fill="${c}" font-weight="500" text-anchor="middle">${t}</text>`;
+    const box = (x,y,w,h,t,fill="#e3ebfc") =>
+      `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="${fill}" stroke="#35425a" stroke-width="1.6"/>`+
+      (t?label(x+w/2,y+h/2+5,t):"");
+    const wheels = (x,y,w) => [x+10,x+w-10].map(cx=>
+      `<circle cx="${cx}" cy="${y}" r="5" fill="#fff" stroke="#35425a" stroke-width="2"/>`).join("");
+    const sand="#f8e6cf", floor=line("M7 83H313");
+    const n=Number(id.at(-1));
+    let svg,alt;
+    switch(n){
+      case 1:
+        alt="A 放在长板 B 上，B 右端紧贴地面上的 C，18 N 的力向右推 B。";
+        svg=floor+box(71,55,149,28,"B  2 kg")+box(100,22,81,33,"A  1 kg",sand)+box(220,36,77,47,"C  3 kg","#dbeee9")+vector(11,69,59,0,red)+label(39,58,"18 N",red);
+        break;
+      case 2:
+        alt="刹车前，箱子放在平板车的水平车板上，两者一起向右运动。";
+        svg=floor+wheels(39,77,229)+box(39,53,229,18,"")+box(78,17,65,36,"箱子",sand)+line("M45 58h217","#7386b2",1)+vector(165,39,99,0)+label(214,26,"初速 6 m/s",blue);
+        break;
+      case 3:
+        alt="从左至右依次是 C、B、A，相邻两车用水平轻绳连接，向右拉 A。";
+        svg=floor+line("M68 55H106 M161 55H199")+[13,106,199].map((x,i)=>box(x,39,55,32,"CBA"[i],i===1?sand:"#e3ebfc")+wheels(x,77,55)).join("")+vector(255,55,56,0,red)+label(282,43,"12 N",red)+label(91,22,"运动方向",blue)+vector(131,17,64,0);
+        break;
+      case 4:
+        alt="工具箱由下方虚线位置竖直匀速上升三米。";
+        svg=line("M145 4V16")+box(109,16,72,27,"工具箱",sand)+'<g stroke-dasharray="4 4" opacity=".6">'+box(109,72,72,27,"","#fff")+'</g>'+vector(78,85,0,-55)+label(45,62,"匀速",blue)+line("M189 30h20m-20 56h20m-7 0V30","#697794",1.2)+label(228,63,"3 m");
+        break;
+      case 5:
+        alt="吊篮由上方绳子悬挂，沿竖直方向下降。";
+        svg=box(68,5,118,27,"能量回收装置")+line("M127 32V53L89 71M127 53L165 71")+box(89,71,76,27,"吊篮",sand)+vector(210,35,0,52)+label(254,66,"竖直下降",blue);
+        break;
+      case 6:
+        alt="刚放上时，小块相对地面静止，长木板向右运动。";
+        svg=floor+box(19,60,277,23,"木板")+box(192,27,62,33,"小块",sand)+label(222,18,"对地静止")+vector(37,48,108,0)+label(90,34,"向右滑动",blue);
+        break;
+      case 7:
+        alt="滑块从左侧高处滑下，经过水平粗糙带，在右侧光滑段压缩固定在墙上的弹簧。";
+        svg=line("M34 28H58C91 28 81 78 130 78H302V29")+box(39,9,18,19,"",sand)+line("M22 28H33M22 78H92M26 28V78","#79889d",1)+label(51,58,"2 m")+line("M139 78H210",red,4)+label(174,99,"粗糙带",red)+line("M236 48V77M236 62H242l4-10 6 20 6-20 6 20 6-20 6 20 6-20 6 20 5-10H302")+label(268,38,"弹簧")+line("M302 36l8-8M302 47l8-8M302 58l8-8M302 69l8-8M302 80l8-8");
+    }
+    return `<svg class="diagram mechanics" role="img" aria-label="${alt}" viewBox="0 0 320 106" font-size="15">${svg}</svg>`;
+  }
+
   const dot = (x, y, c = blue) =>
     '<circle cx="' +
     x +

@@ -1870,3 +1870,5 @@ body[data-page="coach"] main {
 }
 
 @media(max-width:440px){header nav{gap:10px} header nav button{padding-inline:0} body[data-page="coach"] header{height:auto;flex-wrap:wrap;row-gap:10px;padding-block:12px}}
+
+body .diagram.mechanics { height:auto; width:100%; max-width:355px; margin:10px auto 16px; }
